@@ -868,6 +868,10 @@ class DiscordAdapter(PlatformAdapter):
         # so anything wider would risk turning a passing "@moderators" into a
         # real ping of somebody's real role.
         self._agent_role_ids: dict[str, int] = {}
+        # agent-lives fork: one lock per agent name, so two calls for the same
+        # agent at once (the startup sync and the agent connecting) cannot
+        # both find no role and each create one.
+        self._agent_role_locks: dict[str, asyncio.Lock] = {}
         # Account commands run as slash commands, acknowledged privately and
         # waiting on their answer (`answer_command`), by interaction id.
         self._held_commands: dict[str, discord.Interaction] = {}
@@ -3575,7 +3579,14 @@ class DiscordAdapter(PlatformAdapter):
         agent_name = agent.name
         if agent_name.casefold() in self._agent_role_ids:
             return
+        lock = self._agent_role_locks.setdefault(agent_name.casefold(), asyncio.Lock())
+        async with lock:
+            if agent_name.casefold() in self._agent_role_ids:
+                return
+            await self._create_agent_role(agent_name)
 
+    async def _create_agent_role(self, agent_name: str) -> None:
+        """The body of `create_agent_identity`, run under the agent's lock."""
         guild = await self._get_guild()
         if not self._listening:
             # The process listening for the bridge makes the role. Two making
@@ -3590,12 +3601,16 @@ class DiscordAdapter(PlatformAdapter):
         # not manage roles — is adopted rather than duplicated. The match has to
         # be exact: a server's own role must never be captured by an agent that
         # happens to be named similarly.
-        existing = discord.utils.get(guild.roles, name=agent_name)
-        if existing is not None:
+        same_name = sorted(
+            (r for r in guild.roles if r.name == agent_name), key=lambda r: r.id
+        )
+        if same_name:
+            existing = same_name[0]
             self._agent_role_ids[agent_name.casefold()] = existing.id
             logger.info(
                 "Adopted existing Discord role %s for agent %s", existing.id, agent_name
             )
+            await self._delete_duplicate_agent_roles(agent_name, same_name[1:])
             return
 
         try:
@@ -3623,6 +3638,41 @@ class DiscordAdapter(PlatformAdapter):
 
         self._agent_role_ids[agent_name.casefold()] = role.id
         logger.info("Created Discord role %s for agent %s", role.id, agent_name)
+
+    async def _delete_duplicate_agent_roles(
+        self, agent_name: str, duplicates: list[Any]
+    ) -> None:
+        """agent-lives fork: delete the extra roles named exactly like the
+        agent, which an earlier race left behind, keeping the oldest. Only a
+        role that looks like one of ours goes: not managed by an integration,
+        with no members and no permissions. Anything else is left and logged."""
+        for role in duplicates:
+            permissions = getattr(role, "permissions", None)
+            if (
+                getattr(role, "managed", False)
+                or role.members
+                or (permissions is not None and permissions.value != 0)
+            ):
+                logger.warning(
+                    "Left the Discord role %s in place: it shares agent %s's name "
+                    "but is not an empty agent role.",
+                    role.id,
+                    agent_name,
+                )
+                continue
+            try:
+                await role.delete(reason="Switch: duplicate agent role")
+            except discord.HTTPException as e:
+                logger.warning(
+                    "Could not delete the duplicate Discord role %s for agent %s: %s",
+                    role.id,
+                    agent_name,
+                    e,
+                )
+                continue
+            logger.info(
+                "Deleted duplicate Discord role %s for agent %s", role.id, agent_name
+            )
 
     async def rename_agent_identity(self, old_name: str, agent: AgentIdentity) -> None:
         """Rename the agent's role in place, so mentions of it keep working.

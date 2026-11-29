@@ -394,3 +394,46 @@ def test_connect_form_names_the_guild_a_server_as_discord_does() -> None:
     schema = DiscordConnectionConfig.model_json_schema()
     assert schema["properties"]["guild_id"]["title"] == "Server ID"
     assert "guild_id" in schema["required"]
+
+
+# ── agent-lives fork: one role per agent ────────────────────────────────────
+
+
+class _SlowGuild(_FakeGuild):
+    """Creating a role takes a moment, as it does on Discord, so two calls
+    at once both get past the checks before either role exists."""
+
+    async def create_role(self, **kwargs: Any) -> _FakeRole:
+        await asyncio.sleep(0.01)
+        return await super().create_role(**kwargs)
+
+
+def test_two_calls_at_once_make_one_role_agent_lives_fork() -> None:
+    guild = _SlowGuild()
+    adapter = _adapter(guild)
+
+    async def both() -> None:
+        await asyncio.gather(
+            adapter.create_agent_identity(_agent("hearth-1")),
+            adapter.create_agent_identity(_agent("hearth-1")),
+        )
+
+    _run(both())
+
+    assert len(guild.created) == 1
+    assert [r.name for r in guild.roles] == ["hearth-1"]
+
+
+def test_empty_duplicate_roles_are_deleted_keeping_the_oldest_agent_lives_fork() -> None:
+    worn = _FakeRole(7, "hearth-1", members=[object()])
+    guild = _FakeGuild(
+        [_FakeRole(9, "hearth-1"), _FakeRole(5, "hearth-1"), worn, _FakeRole(3, "other")]
+    )
+    adapter = _adapter(guild)
+
+    _run(adapter.create_agent_identity(_agent("hearth-1")))
+
+    assert guild.created == []
+    assert adapter._agent_role_ids["hearth-1"] == 5
+    assert guild.deleted == [9]
+    assert sorted(r.id for r in guild.roles) == [3, 5, 7]
