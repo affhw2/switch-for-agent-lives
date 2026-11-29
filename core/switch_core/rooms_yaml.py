@@ -34,7 +34,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml
@@ -459,6 +459,21 @@ class DocSpec(BaseModel):
     content: str
 
 
+class ScheduleSpec(BaseModel):
+    """agent-lives fork: a schedule the room is created with, as Console's
+    Schedules section sets one up: the agents it addresses (by name, each in
+    the room), what it says, and either a cron rule or a one-off time, in a
+    timezone. It is set up by whoever creates the room, and posts on their
+    behalf (or as the agent that ran the template)."""
+
+    model_config = {"extra": "forbid"}
+    agents: list[str] = Field(min_length=1)
+    text: str
+    cron: str | None = None
+    run_at: datetime | None = None
+    timezone: str
+
+
 class RoomSpec(BaseModel):
     name: Name
     description: str
@@ -482,6 +497,8 @@ class RoomSpec(BaseModel):
     references: list[ExternalReferenceEntry] = []
     packages: list[PackageEntry] = []
     docs: list[DocSpec] = []
+    # agent-lives fork: schedules set up as the room is created.
+    schedules: list[ScheduleSpec] = []
     # Agent name to the alias it can be addressed by in this room.
     aliases: dict[str, str] | None = None
     # Used only for a room inside a group's ``rooms:`` list, where each room
@@ -560,6 +577,8 @@ class ProvisionResult(BaseModel):
     created_reference_ids: list[str] = []
     created_document_ids: list[str] = []
     role_names: list[str] = []
+    # agent-lives fork: the schedules set up from the room's ``schedules:``.
+    schedule_ids: list[str] = []
     failed_attachments: list[dict[str, Any]] = []
 
 
@@ -1225,6 +1244,14 @@ class RoomYamlService:
             failures=failures,
         )
 
+        schedule_ids = await self._create_schedules(
+            room_id,
+            spec.schedules,
+            user_id=user_id,
+            author_agent_id=origin.agent_id if origin is not None else None,
+            failures=failures,
+        )
+
         if kickoff:
             # The room exists at this point. A kickoff failure is recorded on
             # the result; raising here would report the room as not created.
@@ -1249,6 +1276,7 @@ class RoomYamlService:
             created_reference_ids=created_ref_ids,
             created_document_ids=created_doc_ids,
             role_names=[r.name for r in spec.roles],
+            schedule_ids=schedule_ids,
             failed_attachments=failures,
         )
 
@@ -1632,6 +1660,84 @@ class RoomYamlService:
             await session.commit()
         return created
 
+    async def _create_schedules(
+        self,
+        room_id: str,
+        schedules: list[ScheduleSpec],
+        *,
+        user_id: str,
+        author_agent_id: str | None,
+        failures: list[dict[str, Any]],
+    ) -> list[str]:
+        """agent-lives fork: set up the room's ``schedules:``, as the room's
+        creator (who owns it, so may manage it). One that cannot be set up is
+        recorded on the result, like a document that could not be made: the
+        room itself still exists."""
+        # Imported here: the scheduler pulls in the client lifecycle.
+        from switch_core.db.models import RoomSchedule
+        from switch_core.db.stores.room_schedule_store import RoomScheduleStore
+        from switch_core.room_schedules import (
+            TEXT_LIMIT,
+            ScheduleError,
+            addressed_first_run,
+        )
+
+        if not schedules:
+            return []
+        created: list[str] = []
+        store = RoomScheduleStore()
+        async with self._session_factory() as session:
+            by_name: dict[str, str] = {}
+            for agent_id in await self._room_store.get_agent_ids(session, room_id):
+                agent = await self._agent_store.get(session, agent_id)
+                if agent is not None:
+                    by_name[agent.name] = agent.id
+            for index, schedule in enumerate(schedules):
+                label = f"schedule {index + 1}"
+                try:
+                    if len(schedule.text) > TEXT_LIMIT:
+                        raise ScheduleError(
+                            f"A schedule's text can be at most {TEXT_LIMIT} characters."
+                        )
+                    names = [name.lstrip("@") for name in schedule.agents]
+                    missing = [name for name in names if name not in by_name]
+                    if missing:
+                        raise ScheduleError(
+                            "A schedule can only address agents in its room. "
+                            "Not here: " + ", ".join(missing)
+                        )
+                    agent_ids = list(dict.fromkeys(by_name[name] for name in names))
+                    next_run_at = await addressed_first_run(
+                        session,
+                        self._room_store,
+                        room_id,
+                        agent_ids=agent_ids,
+                        cron=schedule.cron,
+                        run_at=schedule.run_at,
+                        timezone=schedule.timezone,
+                        now=datetime.now(UTC),
+                    )
+                    row = await store.create(
+                        session,
+                        RoomSchedule(
+                            room_id=room_id,
+                            author_id=user_id,
+                            author_agent_id=author_agent_id,
+                            agent_ids=agent_ids,
+                            text=schedule.text,
+                            cron=schedule.cron,
+                            run_at=schedule.run_at,
+                            timezone=schedule.timezone,
+                            paused=False,
+                            next_run_at=next_run_at,
+                        ),
+                    )
+                    created.append(row.id)
+                except Exception as e:  # noqa: BLE001 - reported on the result
+                    failures.append({"kind": "schedule", "id": label, "error": str(e)})
+            await session.commit()
+        return created
+
     # ── Kickoff ───────────────────────────────────────────────────────────
 
     async def _send_kickoff(
@@ -1753,6 +1859,7 @@ class RoomYamlService:
         packages: bool = True,
         docs: bool = True,
         roles: bool = True,
+        schedules: bool = True,
     ) -> str:
         """Read a live room back into the import surface and dump it to YAML.
 
@@ -1854,6 +1961,32 @@ class RoomYamlService:
                         }
                         for d in scoped
                     ]
+
+            if schedules:
+                # agent-lives fork: the schedules still to run, so a room's
+                # export sets them up again.
+                from switch_core.db.stores.room_schedule_store import (
+                    RoomScheduleStore,
+                )
+
+                exported = []
+                for row in await RoomScheduleStore().for_room(session, room.id):
+                    if row.next_run_at is None:
+                        continue
+                    names = []
+                    for agent_id in row.agent_ids:
+                        agent = await self._agent_store.get(session, agent_id)
+                        if agent is not None:
+                            names.append(agent.name)
+                    entry: dict[str, Any] = {"agents": names, "text": row.text}
+                    if row.cron is not None:
+                        entry["cron"] = row.cron
+                    if row.run_at is not None:
+                        entry["run_at"] = row.run_at.isoformat()
+                    entry["timezone"] = row.timezone
+                    exported.append(entry)
+                if exported:
+                    data["schedules"] = exported
 
         return cast(
             str,

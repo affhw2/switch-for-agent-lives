@@ -297,3 +297,21 @@ resources:
     )
     (agent,) = plan.new_agents
     assert (agent.auto_mode, agent.auto_approve) == expected
+
+
+def test_a_rooms_schedules_name_its_agents_by_key_agent_lives_fork():
+    text = EXPERT.replace(
+        '    kickoff: "@{expert.name} hi."\n',
+        '    kickoff: "@{expert.name} hi."\n'
+        "    schedules:\n"
+        "      - agents: [expert]\n"
+        "        text: Breakfast is served.\n"
+        '        cron: "30 3 * * *"\n'
+        "        timezone: America/New_York\n",
+    )
+    assert text != EXPERT
+    doc = _compiled({"start_in": "new_room"}, text)
+    [schedule] = doc["room"]["schedules"]
+    assert schedule["agents"] == ["switch-expert"]
+    RoomSpec.model_validate(doc["room"])
+

@@ -3065,3 +3065,105 @@ async def test_a_switch_console_room_its_runner_cannot_join_is_deleted(env):
 
     assert len(env["rooms"].configs) == 1
     assert len(env["rooms"].deleted) == 1
+
+
+# ── schedules (agent-lives fork) ─────────────────────────────────────────────
+
+
+async def test_provision_sets_up_the_rooms_schedules(env):
+    from switch_core.db.stores.room_schedule_store import RoomScheduleStore
+
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Meals"
+          description: "d"
+          agents: ["claude-code.alice", "claude-code.bob"]
+          schedules:
+            - agents: ["claude-code.alice", "@claude-code.bob"]
+              text: "Breakfast is served."
+              cron: "30 3 * * *"
+              timezone: America/New_York
+            - agents: ["claude-code.alice"]
+              text: "!reset-fresh"
+              cron: "0 4 * * *"
+              timezone: America/New_York
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    assert result.failed_attachments == []
+    assert len(result.schedule_ids) == 2
+    async with env["session_factory"]() as session:
+        rows = await RoomScheduleStore().for_room(session, result.room_id)
+    assert sorted(r.text for r in rows) == ["!reset-fresh", "Breakfast is served."]
+    for row in rows:
+        assert row.author_id == env["user_id"] and row.author_agent_id is None
+        assert row.next_run_at is not None and row.paused is False
+    breakfast = next(r for r in rows if r.text == "Breakfast is served.")
+    assert len(breakfast.agent_ids) == 2
+
+
+async def test_a_schedule_that_cannot_be_set_up_is_reported_and_the_room_kept(env):
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Meals"
+          description: "d"
+          agents: ["claude-code.alice"]
+          schedules:
+            - agents: ["claude-code.bob"]
+              text: "Not in the room."
+              cron: "30 3 * * *"
+              timezone: America/New_York
+            - agents: ["claude-code.alice"]
+              text: "Fine."
+              cron: "30 3 * * *"
+              timezone: America/New_York
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    assert len(result.schedule_ids) == 1
+    [failure] = result.failed_attachments
+    assert failure["kind"] == "schedule" and failure["id"] == "schedule 1"
+    assert "claude-code.bob" in failure["error"]
+
+
+def test_a_schedule_needs_its_agents_and_timezone(env):
+    with pytest.raises(Exception):
+        _svc(env).parse(
+            """
+            room:
+              name: "Meals"
+              description: "d"
+              schedules:
+                - text: "No agents."
+                  cron: "30 3 * * *"
+            """
+        )
+
+
+async def test_export_writes_the_schedules_still_to_run(env):
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Meals"
+          description: "d"
+          agents: ["claude-code.alice"]
+          schedules:
+            - agents: ["claude-code.alice"]
+              text: "Dinner is served."
+              cron: "30 14 * * *"
+              timezone: America/New_York
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    out = await _svc(env).export(result.room_id)
+    again, _ = _svc(env).parse(out)
+    assert [(s.agents, s.text, s.cron, s.timezone) for s in again.schedules] == [
+        (["claude-code.alice"], "Dinner is served.", "30 14 * * *", "America/New_York")
+    ]
+    assert "schedules" not in await _svc(env).export(result.room_id, schedules=False)
+

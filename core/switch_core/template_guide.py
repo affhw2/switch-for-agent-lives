@@ -119,6 +119,9 @@ existing agent may stand in for it.
                value: {urls: [...]}}]
   docs: [{name, description, instructions, content}]
   aliases: {agent key or name: alias}   # @alias addresses it in this room
+  schedules: [{agents: [agent keys or names in the room], text,
+               cron: "0 9 * * *" | run_at: ISO time with offset,
+               timezone: America/New_York}]   # posted on a timer
   packages: [{id: package id} or {name: package name}]   # packages that
                                  # exist, attached as they are
   kickoff: text                  # posted once the room exists
@@ -134,7 +137,12 @@ confluence, github, jira, or one the server defines), private unless
 read_visibility / write_visibility say otherwise. docs are documents created
 in the room; its agents see each one's description, load the content
 when they need it, and one whose owner can edit the room may update or
-delete it. Capturing a room writes roles and docs in full and
+delete it. schedules are set up as the room is created, as its Schedules
+section would set them up, by the deployer (or the agent running the
+template): each posts its text to the agents it names on its cron rule or
+at its one-off time, and a text that is a room command (!reset-fresh) runs
+it on them. One that cannot be set up is listed in failed_attachments.
+Capturing a room writes roles and docs in full and
 references by id:
 
     roles:
