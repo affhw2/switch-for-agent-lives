@@ -2880,7 +2880,10 @@ async def update_room(
             real channel on the target bridge whose bridge bot is a member,
             and one the bridge serves: a channel belonging to another Discord
             server than the bridge's is refused. Ignored unless `bridge_id` is
-            given.
+            given. To move a room to another channel on the bridge it is
+            already on, pass its current `bridge_id` with the new channel's
+            id: the room keeps its history, agents and settings, and the old
+            channel is left in place, no longer synced.
         aliases: Per-room agent aliases to set, keyed by agent name → alias.
             `@<alias>` then addresses that agent in the room like its real
             name. Pass an empty string ("") as the value to clear an agent's

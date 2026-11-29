@@ -1068,3 +1068,55 @@ class TestLinkBridgeToRoom:
             ("ensure_capture", [("chan-existing", "channel_public")])
         )
         assert map_idx < capture_idx
+
+
+def _on_bridge_x(events: list[Any]) -> tuple[RoomService, _FakeRoomStore]:
+    room = SimpleNamespace(
+        owner_id=None,
+        id="room-1",
+        tenant_id="room-tenant",
+        name="Work",
+        description="d",
+        transport_room_id="!mx:switch.local",
+        bridge_id="bridge-x",
+        channel_type="channel_private",
+        external_channel_id="chan-old",
+    )
+    svc, room_store = _build_service(
+        room=room,
+        agent_ids=["a1"],
+        agent_names={"a1": "agent.one"},
+        bridges={"bridge-x": _FakeCollaborationCore(events, transport_user_id="@b:s")},
+        events=events,
+    )
+    svc._require_tenant_bridge = _no_check  # type: ignore[method-assign]
+    return svc, room_store
+
+
+async def test_a_room_moves_to_another_channel_on_its_own_bridge_agent_lives_fork() -> None:
+    events: list[Any] = []
+    svc, room_store = _on_bridge_x(events)
+
+    await svc.change_bridge(
+        "room-1", bridge_id="bridge-x", external_channel_id="chan-new"
+    )
+
+    assert room_store.update_bridge_calls[0]["external_channel_id"] == "chan-new"
+    assert room_store.update_bridge_calls[0]["channel_type"] == "channel_private"
+    # The old channel's mapping goes before the new one is added, on the same
+    # bridge, and the bridge's own user stays in the room.
+    removed = events.index(("remove_room_mapping", "room-1"))
+    added = events.index(("add_room_mapping", "room-1", "chan-new"))
+    assert removed < added
+    assert not any(e[0] == "kick" for e in events)
+    assert not any(e[0] == "create_channel" for e in events)
+
+
+async def test_a_room_is_not_moved_to_the_channel_it_has_agent_lives_fork() -> None:
+    events: list[Any] = []
+    svc, _ = _on_bridge_x(events)
+
+    with pytest.raises(ValueError, match="already bound to channel"):
+        await svc.change_bridge(
+            "room-1", bridge_id="bridge-x", external_channel_id="chan-old"
+        )

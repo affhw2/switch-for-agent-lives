@@ -2430,8 +2430,17 @@ class RoomService:
         old_external_channel_id = room.external_channel_id
         transport_room_id = room.transport_room_id
 
-        if old_bridge_id == bridge_id:
+        # agent-lives fork: a room may move to another existing channel on the
+        # bridge it is already on, named by id, so moving to new channels does
+        # not mean rebuilding the room. Without a channel id, or naming the
+        # channel it already has, it is refused as before.
+        same_bridge = old_bridge_id == bridge_id
+        if same_bridge and external_channel_id is None:
             raise ValueError(f"Room {room_id} is already bound to bridge {bridge_id}")
+        if same_bridge and external_channel_id == old_external_channel_id:
+            raise ValueError(
+                f"Room {room_id} is already bound to channel {external_channel_id}"
+            )
 
         await self._require_tenant_bridge(bridge_id)
         new_bridge = self._collab_lifecycle.get(bridge_id)
@@ -2499,6 +2508,9 @@ class RoomService:
                             error, external_channel_id
                         ) from error
 
+                if same_bridge:
+                    # agent-lives fork: the old channel stops mapping to it.
+                    new_bridge.remove_room_mapping(room_id, transport_room_id)
                 new_bridge.add_room_mapping(
                     room_id, transport_room_id, external_channel_id, room.tenant_id
                 )
@@ -2544,7 +2556,16 @@ class RoomService:
                     external_channel_id,
                 )
 
-            if old_bridge_id:
+            if old_bridge_id and same_bridge:
+                logger.warning(
+                    "Room %s moved from channel %s to %s on bridge %s; the old "
+                    "channel is left in place and no longer synced.",
+                    room_id,
+                    old_external_channel_id,
+                    external_channel_id,
+                    bridge_id,
+                )
+            elif old_bridge_id:
                 self._collab_lifecycle.rooms_changed(old_bridge_id)
                 old_bridge = self._collab_lifecycle.get(old_bridge_id)
                 if old_bridge is not None:
