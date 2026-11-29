@@ -39,6 +39,7 @@ import {
   exportRoomYaml,
   fetchAddressingPolicy,
   fetchAgentManagementAccess,
+  fetchCanCreateRooms,
   fetchAgentRooms,
   fetchAgents,
   fetchAllExternalUsers,
@@ -89,6 +90,7 @@ import {
   setWorkspaceService,
   removeServiceGrant,
   updateCanManageAgents,
+  updateCanCreateRooms,
   updateAgentDescription,
   updateMidTurnDelivery,
   updateAgentDisplayName,
@@ -1818,6 +1820,27 @@ export const workspacesController = createRPCController({
   }): Promise<void> =>
     withWorkspaceSession(params.workspaceId, (server) =>
       updateCanManageAgents(server, params.agentId, params.enabled)
+    ),
+
+  /** agent-lives fork: the agent's "Can create rooms" setting, and whether
+   * the server has it. */
+  getCanCreateRooms: (params: {
+    workspaceId: string;
+    agentId: string;
+  }): Promise<{ available: boolean; canCreateRooms: boolean }> =>
+    withWorkspaceSession(params.workspaceId, (server) =>
+      fetchCanCreateRooms(server, params.agentId)
+    ),
+
+  /** agent-lives fork: turn the agent's "Can create rooms" setting on or off;
+   * owner only. */
+  updateCanCreateRooms: (params: {
+    workspaceId: string;
+    agentId: string;
+    enabled: boolean;
+  }): Promise<void> =>
+    withWorkspaceSession(params.workspaceId, (server) =>
+      updateCanCreateRooms(server, params.agentId, params.enabled)
     ),
 
   /** Give this user's icon-less agents the avatar their name generates. Runs

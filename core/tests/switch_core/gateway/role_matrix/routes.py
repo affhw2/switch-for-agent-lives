@@ -145,6 +145,12 @@ ROUTES: dict[str, Case] = {
         json={"enabled": False},
         why="Its owner's alone: the agent would act on the owner's own machines.",
     ),
+    "PUT /gateway/agents/{agent_id}/can-create-rooms": put(
+        f"{G}/agents/{{agent}}/can-create-rooms",
+        owner(refused=403),
+        json={"enabled": False},
+        why="agent-lives fork: its owner's alone, as for can-manage-agents.",
+    ),
     "GET /gateway/agents/{agent_id}/service-grants": get(
         f"{G}/agents/{{agent}}/service-grants",
         owner(),

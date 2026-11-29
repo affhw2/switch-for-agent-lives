@@ -498,6 +498,9 @@ class AgentDetail(AgentSummary):
     # owner's machines and managed agents, create managed agents on them).
     # Only the owner changes it; it matters only where agent management runs.
     can_manage_agents: bool
+    # agent-lives fork: whether the agent may create rooms (and so channels).
+    # Only the owner changes it; off for a new agent.
+    can_create_rooms: bool = False
     integration_profile: dict[str, Any]
     tools: list[AgentToolSummary]
     models: list[AgentModelSummary]

@@ -25,6 +25,7 @@ from switch_core.agent_icon import (
     normalise_icon_url,
     refuse_third_party_avatar,
 )
+from switch_core.agent_room_creation import with_can_create_rooms
 from switch_core.authz import Principal, can_manage, owns, require_manage
 from switch_core.bridges.agent.protocol.agent_core import (
     AgentCore,
@@ -1106,6 +1107,63 @@ async def update_can_manage_agents(
 
     logger.info(
         "%s 'can manage agents' for agent %s by its owner %s",
+        "Enabled" if req.enabled else "Disabled",
+        agent.name,
+        user.name,
+    )
+
+    detail = await assemble_agent_detail(
+        session,
+        agent=agent,
+        visible=readable_by(user.id, is_admin=is_admin),
+        agent_store=agent_store,
+        room_store=room_store,
+        user_store=user_store,
+        agent_session_store=protocol.agent_session_store,
+        room_role_store=protocol.room_role_store,
+        connections=protocol.connections,
+    )
+    return await _detail_for_caller(session, detail, user, is_admin, config)
+
+
+@router.put("/{agent_id}/can-create-rooms")
+async def update_can_create_rooms(
+    agent_id: str,
+    req: UpdateAgentCanManageAgentsRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    agent_store: Annotated[AgentStore, Depends(get_agent_store)],
+    room_store: Annotated[RoomStore, Depends(get_room_store)],
+    user_store: Annotated[UserStore, Depends(get_user_store)],
+    protocol: Annotated[AgentCore, Depends(get_protocol)],
+    user: Annotated[User, Depends(get_current_user)],
+    is_admin: Annotated[bool, Depends(get_tenant_is_admin)],
+    config: Annotated[SwitchConfig, Depends(get_config)],
+) -> GatewayAgentDetail:
+    """agent-lives fork: turn the agent's "Can create rooms" setting on or off.
+
+    With it on, the agent may create rooms as its owner (and so channels on a
+    messaging app). The body is the same `{enabled}` as "can manage agents".
+    Only the agent's owner may change it, as for "can manage agents".
+    """
+    agent = await agent_store.get(session, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail=f"Agent not found: {agent_id}")
+    if not owns(Principal(user.id, is_admin), agent.owner_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the agent's owner can change whether it can create rooms.",
+        )
+
+    await agent_store.update(
+        session,
+        agent_id,
+        metadata_=with_can_create_rooms(agent.metadata_, req.enabled),
+    )
+    await session.commit()
+    await session.refresh(agent)
+
+    logger.info(
+        "%s 'can create rooms' for agent %s by its owner %s",
         "Enabled" if req.enabled else "Disabled",
         agent.name,
         user.name,

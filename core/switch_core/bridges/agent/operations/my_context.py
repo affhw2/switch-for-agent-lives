@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from switch_core import messaging_platforms
 from switch_core.addressing import policy_kind
+from switch_core.agent_room_creation import can_create_rooms_in
 from switch_core.bridges.agent.operations.agent_management import management_port
 from switch_core.bridges.agent.operations.context import get_agent_id, get_protocol
 from switch_core.bridges.agent.operations.registry import operation
@@ -56,7 +57,9 @@ async def get_my_context() -> dict[str, Any]:
         {you, person, workspace, server, messaging_apps, services, agents,
         machines}.
 
-        `you`: {name, can_manage_agents}, the agent making the call.
+        `you`: {name, can_manage_agents, can_create_rooms}, the agent making
+        the call. `can_create_rooms` is whether your owner lets you create
+        rooms (create_room, create_room_from_yaml, run_template).
         `person`: your owner, {name, email, workspace_role, workspace_admin,
         runs_server}. `workspace_role` is "admin" or "member".
         `workspace_admin` is whether they may set up messaging apps and invite
@@ -209,7 +212,11 @@ async def get_my_context() -> dict[str, Any]:
     )
 
     return {
-        "you": {"name": caller.name, "can_manage_agents": caller.can_manage_agents},
+        "you": {
+            "name": caller.name,
+            "can_manage_agents": caller.can_manage_agents,
+            "can_create_rooms": can_create_rooms_in(caller.metadata_),
+        },
         "person": {
             "name": owner.name,
             "email": owner.email,

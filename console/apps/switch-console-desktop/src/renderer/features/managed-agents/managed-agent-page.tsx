@@ -23,6 +23,7 @@ import {
   AdvancedConfigDisclosure,
   summariseValues,
 } from '@renderer/features/locations/components/settings-view/sections/advanced-config-disclosure';
+import { CanCreateRoomsRow } from '@renderer/features/locations/components/settings-view/sections/can-create-rooms-settings-section';
 import { CanManageAgentsRow } from '@renderer/features/locations/components/settings-view/sections/can-manage-agents-settings-section';
 import { MidTurnDeliveryRow } from '@renderer/features/locations/components/settings-view/sections/mid-turn-delivery-section';
 import {
@@ -345,6 +346,11 @@ function ManagedAgentPageContent({
                 }
               />
               <CanManageAgentsRow
+                workspaceId={agent.workspaceId}
+                agentId={agent.agentId}
+                agentName={null}
+              />
+              <CanCreateRoomsRow
                 workspaceId={agent.workspaceId}
                 agentId={agent.agentId}
                 agentName={null}

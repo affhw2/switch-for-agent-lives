@@ -29,6 +29,7 @@ from switch_core.addressing import (
 )
 from switch_core.agent_display_name import normalise_display_name
 from switch_core.agent_icon import normalise_icon_url, refuse_third_party_avatar
+from switch_core.agent_room_creation import can_create_rooms_in
 from switch_core.authz import Principal, can_manage
 from switch_core.bridges.agent.protocol.agent_connections import AgentConnectionRegistry
 from switch_core.bridges.agent.protocol.statuses import agent_statuses_by_room
@@ -420,6 +421,7 @@ async def assemble_agent_detail(
         **summary.model_dump(),
         agent_type=agent.agent_type,
         can_manage_agents=agent.can_manage_agents,
+        can_create_rooms=can_create_rooms_in(agent.metadata_),
         integration_profile=agent.integration_profile
         if isinstance(agent.integration_profile, dict)
         else {},

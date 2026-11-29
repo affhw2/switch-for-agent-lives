@@ -4,6 +4,7 @@ import { AgentInstructionsSection } from '@renderer/features/locations/component
 import { SectionLabel } from '@renderer/features/locations/components/main-panel/agent-page-section';
 import { AddressingPolicySettingsSection } from '@renderer/features/locations/components/settings-view/sections/addressing-policy-settings-section';
 import { AgentAdvancedSettingsSection } from '@renderer/features/locations/components/settings-view/sections/agent-advanced-settings-section';
+import { CanCreateRoomsSettingsSection } from '@renderer/features/locations/components/settings-view/sections/can-create-rooms-settings-section';
 import { CanManageAgentsSettingsSection } from '@renderer/features/locations/components/settings-view/sections/can-manage-agents-settings-section';
 import { MidTurnDeliverySection } from '@renderer/features/locations/components/settings-view/sections/mid-turn-delivery-section';
 import { PermissionSettingsSection } from '@renderer/features/locations/components/settings-view/sections/permission-settings-section';
@@ -56,6 +57,7 @@ export const SettingsPanel = observer(function SettingsPanel() {
         <AddressingPolicySettingsSection locationId={locationId} agentId={agentId} />
         <MidTurnDeliverySection locationId={locationId} agentId={agentId} />
         <CanManageAgentsSettingsSection locationId={locationId} agentId={agentId} />
+        <CanCreateRoomsSettingsSection locationId={locationId} agentId={agentId} />
         {tabs === null && (
           <ServiceGrantsSettingsSection locationId={locationId} agentId={agentId} />
         )}

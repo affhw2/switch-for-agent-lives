@@ -1776,6 +1776,41 @@ export async function updateCanManageAgents(
   });
 }
 
+/**
+ * agent-lives fork: an agent's "Can create rooms" setting, and whether the
+ * server has it at all (a server without the fork reports nothing, and the
+ * setting is then not worth showing).
+ */
+export async function fetchCanCreateRooms(
+  server: SwitchServer,
+  agentId: string
+): Promise<{ available: boolean; canCreateRooms: boolean }> {
+  const res = await gatewayFetch(server, `/agents/${encodeURIComponent(agentId)}`, {
+    authenticated: true,
+  });
+  const json = (await res.json()) as { can_create_rooms?: boolean };
+  return {
+    available: typeof json.can_create_rooms === 'boolean',
+    canCreateRooms: json.can_create_rooms === true,
+  };
+}
+
+/**
+ * agent-lives fork: turn an agent's "Can create rooms" setting on or off
+ * (`PUT /agents/{id}/can-create-rooms`). Only the agent's owner may.
+ */
+export async function updateCanCreateRooms(
+  server: SwitchServer,
+  agentId: string,
+  enabled: boolean
+): Promise<void> {
+  await gatewayFetch(server, `/agents/${encodeURIComponent(agentId)}/can-create-rooms`, {
+    authenticated: true,
+    method: 'PUT',
+    body: { enabled },
+  });
+}
+
 /** Whether a server generates and forwards third-party avatar URLs — DiceBear
  * for an agent with no icon, `ui-avatars.com` for a relayed platform user — or
  * has turned that off (`THIRD_PARTY_AVATARS_ENABLED` on the server). */

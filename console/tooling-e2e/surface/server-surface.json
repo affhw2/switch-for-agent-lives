@@ -1739,6 +1739,11 @@
       "flags": []
     },
     {
+      "route": "PUT /gateway/agents/{agent_id}/can-create-rooms",
+      "auth": "session",
+      "flags": []
+    },
+    {
       "route": "PUT /gateway/agents/{agent_id}/can-manage-agents",
       "auth": "session",
       "flags": []

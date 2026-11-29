@@ -18,6 +18,8 @@ from datetime import datetime
 from typing import Any
 
 from switch_core.agent_refusals import AgentRefused, record_refusal
+from switch_core.agent_room_creation import can_create_rooms_in
+from switch_core.agent_room_creation import refusal as room_creation_refusal
 from switch_core.agent_template_ops import ActingFor, AgentTemplates
 from switch_core.agent_templates import plan_template
 from switch_core.authz import Principal, require_group_filing
@@ -1076,6 +1078,7 @@ async def create_room(
     refuse_hidden_characters(name)
     agent_id = get_agent_id()
     protocol = get_protocol()
+    await _require_room_creation(agent_id)
     async with _refusals_reported("create_room"):
         result = await protocol.create_moderation_room(
             agent_id=agent_id,
@@ -1936,6 +1939,18 @@ async def create_room_from_yaml(
         )
 
 
+async def _require_room_creation(agent_id: str) -> None:
+    """agent-lives fork: refuse an agent whose owner has not turned on "Can
+    create rooms" for it (see ``agent_room_creation``)."""
+    protocol = get_protocol()
+    async with protocol.session_factory() as session:
+        agent = await protocol.agent_store.get(session, agent_id)
+    if agent is None:
+        raise ValueError(f"Unknown agent: {agent_id}")
+    if not can_create_rooms_in(agent.metadata_):
+        raise PermissionError(room_creation_refusal(agent.name))
+
+
 async def _acting_for() -> ActingFor:
     """The calling agent and the owner it acts for, or a clear error for an
     agent with no owner."""
@@ -1994,6 +2009,10 @@ async def _provision_as_agent(
     protocol = get_protocol()
     acting = await _acting_for()
     agent, owner = acting.agent, acting.owner
+    if yaml is not None and not can_create_rooms_in(agent.metadata_):
+        # agent-lives fork: a document or template that makes rooms needs
+        # "Can create rooms"; one that only creates agents does not.
+        raise PermissionError(room_creation_refusal(agent.name))
     # An agent acts for its owner but not with the owner's admin reach: a
     # document it writes or a template it runs attaches only what the owner
     # could attach as a member, never another person's private reference.

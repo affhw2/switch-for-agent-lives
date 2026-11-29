@@ -5,6 +5,8 @@ Matrix. Shared by the create_room_from_yaml and template tool tests.
 
 from __future__ import annotations
 
+from switch_core.agent_room_creation import CAN_CREATE_ROOMS_KEY
+
 import uuid
 from functools import partial
 from types import SimpleNamespace
@@ -120,6 +122,9 @@ async def _make_agent(
         client_id=client.id,
         api_key_id=api_key.id,
         owner_id=owner_id,
+        # agent-lives fork: these agents create rooms, which takes "Can create
+        # rooms" (test_can_create_rooms.py covers an agent without it).
+        metadata_={CAN_CREATE_ROOMS_KEY: True},
     )
     session.add(agent)
     await session.flush()
