@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { disconnectMessagingAppParagraphs } from './disconnect-messaging-app-copy';
 
 describe('disconnectMessagingAppParagraphs', () => {
-  it('warns that a bridge registered with credentials takes its rooms with it', () => {
+  it('says a bridge registered with credentials keeps its rooms (agent-lives fork)', () => {
     const text = disconnectMessagingAppParagraphs({
       bridgeDisplayName: 'Acme',
       bridgeType: 'slack',
       installState: 'not-installed',
     }).join(' ');
-    expect(text).toContain('deletes every Switch room');
+    expect(text).toContain('rooms on it are not deleted');
+    expect(text).toContain('internal-only');
   });
 
   it('says an installed app keeps its rooms as internal-only', () => {
@@ -31,14 +32,14 @@ describe('disconnectMessagingAppParagraphs', () => {
     expect(text).toContain('Microsoft Entra admin center');
   });
 
-  it('shows the strongest warning until it is known which it is', () => {
+  it('says the connection is removed until it is known which it is', () => {
     for (const installState of [null, 'unknown'] as const) {
       const text = disconnectMessagingAppParagraphs({
         bridgeDisplayName: 'Acme',
         bridgeType: 'teams',
         installState,
       }).join(' ');
-      expect(text).toContain('deletes every Switch room');
+      expect(text).toContain('removes the connection');
     }
   });
 

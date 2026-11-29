@@ -196,9 +196,10 @@ async def test_the_refusal_names_the_workspace_to_disconnect(
     assert "Disconnect" in detail
 
 
-async def test_a_bridge_registered_by_hand_still_deletes(
+async def test_a_bridge_registered_by_hand_still_deletes_keeping_its_rooms(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """agent-lives fork: its rooms are kept, each remembering its channel."""
     async with session_factory() as session:
         bridge_id = await _make_bridge(session)
         room_id = await _make_room(session, bridge_id=bridge_id)
@@ -219,10 +220,15 @@ async def test_a_bridge_registered_by_hand_still_deletes(
         )
 
     assert result == {"ok": True}
-    assert room_service.deleted == [room_id]
-    # The bot may already have lost its access, so the channels are left.
-    assert room_service.retired == []
+    assert room_service.deleted == []
     assert lifecycle.removed == [bridge_id]
+    async with session_factory() as session:
+        room = await _ROOM_STORE.get(session, room_id)
+    assert room is not None
+    retired = room.metadata_["retired_bridge"]
+    assert retired["bridge_id"] == bridge_id
+    assert retired["type"] == "slack"
+    assert retired["external_channel_id"] == "C123"
 
 
 async def test_a_bridge_whose_install_already_ended_still_deletes(

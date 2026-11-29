@@ -5,8 +5,8 @@ import type { BridgeInstallState } from '@shared/core/switch-servers/switch-serv
  * action for every bridge.
  *
  * A bridge registered with credentials pasted into the connect form is
- * deleted, and every Switch room on it with it, which is why the dialog warns
- * about that in the strongest terms it has.
+ * deleted. agent-lives fork: its Switch rooms are kept, with their history, as
+ * internal-only rooms, each remembering the channel it was bridged to.
  *
  * A bridge backed by an install — Switch's own app added to a workspace, or
  * approved into a Microsoft organisation — is disconnected by ending the
@@ -46,7 +46,7 @@ export function disconnectMessagingAppParagraphs(params: {
     return [`This ends Switch’s install in ${bridgeDisplayName}. ${kept}`];
   }
   return [
-    'This deletes every Switch room on this app, along with their history, and then removes the connection. This can’t be undone.',
-    `The channels in ${bridgeDisplayName} are not deleted — they stay where they are, with nothing bridging them to Switch.`,
+    `This removes the connection to ${bridgeDisplayName}. The Switch rooms on it are not deleted: they are kept, with their history and members, as internal-only rooms you can open in Switch Console, and each remembers the channel it was bridged to.`,
+    `The channels in ${bridgeDisplayName} are not deleted either — they stay where they are, with nothing bridging them to Switch.`,
   ];
 }

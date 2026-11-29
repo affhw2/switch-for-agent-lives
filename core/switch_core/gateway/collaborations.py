@@ -1754,8 +1754,8 @@ async def delete_bridge(
     collab_lifecycle: Annotated[
         CollaborationBridgeLifecycleService, Depends(get_collab_lifecycle)
     ],
-    # Admin-only: deleting a bridge cascades into deleting every room on it, so
-    # this is the most destructive operation on the router.
+    # Admin-only. agent-lives fork: the bridge's rooms are kept, detached as
+    # internal-only rooms with their history, rather than deleted.
     user: Annotated[User, Depends(require_tenant_admin)],
 ) -> dict[str, bool]:
     bridge = await bridge_store.get(session, bridge_id)
@@ -1777,13 +1777,25 @@ async def delete_bridge(
     details = {
         "type": bridge.type,
         "display_name": bridge.display_name,
-        "rooms_deleted": len(rooms),
+        "rooms_kept": len(rooms),
     }
-    # Not held across the deletes, which open their own sessions and call Matrix.
-    await session.commit()
-    # The channels stay: the bot may already have lost its access to them.
+    # agent-lives fork: the rooms are not deleted. Each remembers the channel
+    # it was bridged to, so it can be pointed at a channel again later, and
+    # `collab_lifecycle.remove` then detaches it as an internal-only room,
+    # history and members kept, as ending an install does. The channels stay
+    # too.
     for room in rooms:
-        await room_service.delete_room(room.id, retire_channel=False)
+        room.metadata_ = {
+            **(room.metadata_ or {}),
+            "retired_bridge": {
+                "type": bridge.type,
+                "bridge_id": bridge_id,
+                "display_name": bridge.display_name,
+                "external_channel_id": room.external_channel_id,
+                "channel_type": room.channel_type,
+            },
+        }
+    await session.commit()
 
     await collab_lifecycle.remove(bridge_id)
     await record_audit_event(

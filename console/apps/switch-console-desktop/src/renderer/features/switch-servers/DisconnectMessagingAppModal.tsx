@@ -32,11 +32,9 @@ type Props = BaseModalProps<void> & DisconnectMessagingAppModalArgs;
 /**
  * Confirm disconnecting a messaging app from a workspace (CHOO-2137).
  *
- * "Disconnect" undersells it: the server deletes every Switch room on the
- * bridge before removing the bridge itself, so this is the most destructive
- * thing on the server page after deleting the server. It is guarded the same
- * way — type the name — because an accidental click here costs rooms, not a
- * setting.
+ * agent-lives fork: the server keeps the bridge's rooms, detached as
+ * internal-only rooms, but the connection itself still goes, so it is still
+ * guarded by typing the name.
  *
  * No room count is shown. The renderer's room list is what the signed-in user
  * is allowed to see, which is not necessarily every room on the bridge, and a
