@@ -123,6 +123,7 @@ existing agent may stand in for it.
                cron: "0 9 * * *" | run_at: ISO time with offset,
                timezone: America/New_York}]   # posted on a timer
   follow_ups: false              # start with !follow-ups off (default on)
+  activity_cards: false          # no turn card or thread per message (default on)
   packages: [{id: package id} or {name: package name}]   # packages that
                                  # exist, attached as they are
   kickoff: text                  # posted once the room exists

@@ -503,6 +503,9 @@ class RoomSpec(BaseModel):
     # follow-ups off, as if ``!follow-ups off`` were said in it. Omitted, they
     # are on, as for any new room.
     follow_ups: bool = True
+    # agent-lives fork: ``activity_cards: false`` creates the room with
+    # ``!activity-cards off``: no card (and no thread) for each agent turn.
+    activity_cards: bool = True
     # Agent name to the alias it can be addressed by in this room.
     aliases: dict[str, str] | None = None
     # Used only for a room inside a group's ``rooms:`` list, where each room
@@ -1261,6 +1264,19 @@ class RoomYamlService:
                     {"kind": "follow_ups", "id": "follow_ups", "error": str(e)}
                 )
 
+        if not spec.activity_cards:
+            # agent-lives fork: no activity cards from the start.
+            try:
+                async with self._session_factory() as session:
+                    await self._room_store.set_activity_cards_enabled(
+                        session, room_id, False
+                    )
+                    await session.commit()
+            except Exception as e:  # noqa: BLE001 - reported on the result
+                failures.append(
+                    {"kind": "activity_cards", "id": "activity_cards", "error": str(e)}
+                )
+
         schedule_ids = await self._create_schedules(
             room_id,
             spec.schedules,
@@ -1911,11 +1927,16 @@ class RoomYamlService:
                 data["bridge"] = bridge_display_name
             data["channel_type"] = room.channel_type
             data["read_visibility"] = room.read_visibility
-            from switch_core.db.stores.room_store import follow_ups_enabled_in
+            from switch_core.db.stores.room_store import (
+                activity_cards_enabled_in,
+                follow_ups_enabled_in,
+            )
 
             if not follow_ups_enabled_in(room.metadata_):
                 # agent-lives fork: keep follow-ups off in a copy.
                 data["follow_ups"] = False
+            if not activity_cards_enabled_in(room.metadata_):
+                data["activity_cards"] = False
 
             if agents:
                 agent_ids = await self._room_store.get_agent_ids(session, room.id)

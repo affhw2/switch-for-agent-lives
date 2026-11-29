@@ -952,6 +952,66 @@ _FOLLOW_UPS_OFF = (
 )
 
 
+_ACTIVITY_CARDS_ON = (
+    "Activity cards are **on** in this room: each agent turn gets a card "
+    "showing its steps, in a thread under the message it answers. Turn them "
+    "off with `!activity-cards off`."
+)
+_ACTIVITY_CARDS_OFF = (
+    "Activity cards are **off** in this room: agents' turns show only as "
+    "reactions on the message they answer, and open no thread. Turn them back "
+    "on with `!activity-cards on`."
+)
+
+
+async def _cmd_activity_cards(
+    client: AgentRecipient,
+    room: RoomRef,
+    event: CommandEvent,
+    _is_direct: bool,
+) -> None:
+    """agent-lives fork: turn each turn's activity card on or off."""
+    meta = await client._resolve_room_meta(room.room_id)
+    if meta is None:
+        await _reply(client, room, event, "Room not found.")
+        return
+
+    choice = event.args.strip().lower()
+    if choice not in ("", "on", "off"):
+        await _reply(
+            client,
+            room,
+            event,
+            "Usage: `!activity-cards on`, `!activity-cards off`, or "
+            "`!activity-cards` to see which it is.",
+        )
+        return
+
+    async with client.session_factory() as session:
+        if choice:
+            decision = await _room_decision(
+                cast("CommandConsumer", client),
+                session,
+                meta.room_id,
+                event,
+                "configure",
+                "activity-cards",
+            )
+            if await _refused(client, room, event, decision):
+                return
+            await client._room_store.set_activity_cards_enabled(
+                session, meta.room_id, choice == "on"
+            )
+            await session.commit()
+        enabled = await client._room_store.activity_cards_enabled(
+            session, meta.room_id
+        )
+
+    await _reply(
+        client, room, event, _ACTIVITY_CARDS_ON if enabled else _ACTIVITY_CARDS_OFF
+    )
+
+
 async def _cmd_follow_ups(
     client: AgentRecipient,
     room: RoomRef,
@@ -2853,6 +2913,17 @@ COMMANDS: list[Command] = [
         "an @. Turning it on or off is for the room's owner or an admin. "
         "Usage: `!follow-ups on`, `!follow-ups off`, or `!follow-ups`.",
         _cmd_follow_ups,
+        args_spec=(CommandArg("state", "on or off", required=False),),
+        admin_owned=True,
+    ),
+    Command(
+        "activity-cards",
+        "Turn agents' activity cards on or off for this room: the card showing "
+        "a turn's steps, posted in a thread under the message it answers. Off, "
+        "a turn shows only as reactions. Turning it on or off is for the "
+        "room's owner or an admin. Usage: `!activity-cards on`, "
+        "`!activity-cards off`, or `!activity-cards`.",
+        _cmd_activity_cards,
         args_spec=(CommandArg("state", "on or off", required=False),),
         admin_owned=True,
     ),

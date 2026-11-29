@@ -1361,3 +1361,19 @@ async def test_a_task_that_died_is_logged_on_stopping_and_not_raised(
     died = [r for r in caplog.records if "stopped on an error" in r.getMessage()]
     assert len(died) == 1
     assert "tick" in died[0].getMessage()
+
+
+async def test_a_room_with_activity_cards_off_gets_marks_but_no_card_agent_lives_fork(
+    service, publisher, platform, bridged, session_factory
+):
+    from switch_core.db.stores.room_store import RoomStore
+
+    async with session_factory() as session:
+        await RoomStore().set_activity_cards_enabled(session, bridged.room_id, False)
+        await session.commit()
+
+    await _turn(service, bridged.room_id, "running", 1)
+    await platform.wait_until(lambda: (ASKED_POST, "working", True) in platform.marks)
+    await _turn(service, bridged.room_id, "completed", 5)
+    await asyncio.sleep(0.5)
+    assert _turns(platform) == []

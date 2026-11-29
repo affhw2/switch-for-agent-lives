@@ -3205,3 +3205,23 @@ async def test_follow_ups_stay_on_when_left_out(env):
     async with env["session_factory"]() as session:
         assert await RoomStore().follow_ups_enabled(session, result.room_id) is True
     assert "follow_ups" not in await _svc(env).export(result.room_id)
+
+
+async def test_activity_cards_false_creates_the_room_with_them_off(env):
+    from switch_core.db.stores.room_store import RoomStore
+
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Quiet cards"
+          description: "d"
+          activity_cards: false
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    assert result.failed_attachments == []
+    async with env["session_factory"]() as session:
+        assert await RoomStore().activity_cards_enabled(session, result.room_id) is False
+    again, _ = _svc(env).parse(await _svc(env).export(result.room_id))
+    assert again.activity_cards is False

@@ -83,7 +83,7 @@ from switch_core.db.stores.agent_store import AgentStore
 from switch_core.db.stores.client_store import ClientStore
 from switch_core.db.stores.external_user_store import ExternalUserStore
 from switch_core.db.stores.room_role_store import RoomRoleStore
-from switch_core.db.stores.room_store import RoomStore
+from switch_core.db.stores.room_store import RoomStore, activity_cards_enabled_in
 from switch_core.db.stores.session_activity_post_store import (
     ApprovalRequestPostStore,
     SteeredMessageMarkStore,
@@ -168,6 +168,9 @@ class _Target:
     channel_id: str
     thread_ref: str | None
     agent: Agent
+    # agent-lives fork: False when the room has `!activity-cards off`, so a
+    # turn gets its markers but no card (and no thread for one).
+    turn_cards: bool = True
 
     @property
     def agent_name(self) -> str:
@@ -615,6 +618,7 @@ class AgentSessionActivityPublisher:
                 db, key, room.external_channel_id, thread_id
             ),
             agent=agent,
+            turn_cards=activity_cards_enabled_in(room.metadata_),
         )
 
     async def _platform_ref(
@@ -1231,8 +1235,12 @@ class AgentSessionActivityPublisher:
                     view, target, asked_on
                 )
             await self._marks(key, unposted, view, target, waiting_behind=bool(unended))
-            post = await self._begin_turn(
-                key, view, target, unposted, content, state, drawn
+            post = (
+                await self._begin_turn(
+                    key, view, target, unposted, content, state, drawn
+                )
+                if target.turn_cards
+                else None
             )
             if post is not None or (view.ended and unposted.mark is None):
                 self._unposted.pop(key, None)

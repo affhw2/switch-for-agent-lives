@@ -62,6 +62,10 @@ LINKED_CHANNEL_NAME_KEY = "linked_channel_name"
 # the settings existed need no backfill.
 # `!follow-ups off`:
 FOLLOW_UPS_OFF_KEY = "follow_ups_off"
+# agent-lives fork, `!activity-cards off`: no "Worked for ..." card for each
+# turn, so a chat bridge opens no thread under every message. Absent by
+# default, so the cards are on.
+ACTIVITY_CARDS_OFF_KEY = "activity_cards_off"
 # `!assign-agent @name`: the agent id every message in the room goes to.
 MAIN_AGENT_KEY = "main_agent_id"
 # `!auto-route on`: messages no rule delivers are sent to the decision
@@ -78,6 +82,11 @@ DECISION_NOTICE_AT_KEY = "decision_notice_at"
 def follow_ups_enabled_in(metadata: dict | None) -> bool:
     """Whether a room's metadata leaves follow-ups on."""
     return (metadata or {}).get(FOLLOW_UPS_OFF_KEY) is not True
+
+
+def activity_cards_enabled_in(metadata: dict | None) -> bool:
+    """agent-lives fork: whether a room's metadata leaves activity cards on."""
+    return (metadata or {}).get(ACTIVITY_CARDS_OFF_KEY) is not True
 
 
 def main_agent_in(metadata: dict | None) -> str | None:
@@ -138,6 +147,24 @@ class RoomStore:
         that does not exist."""
         await self._set_metadata_key(
             session, room_id, FOLLOW_UPS_OFF_KEY, None if enabled else True
+        )
+
+    async def activity_cards_enabled(
+        self, session: AsyncSession, room_id: str
+    ) -> bool:
+        """agent-lives fork: whether turn activity cards are posted in this room."""
+        room = await session.get(Room, room_id)
+        if room is None:
+            return False
+        return activity_cards_enabled_in(room.metadata_)
+
+    async def set_activity_cards_enabled(
+        self, session: AsyncSession, room_id: str, enabled: bool
+    ) -> None:
+        """agent-lives fork: turn activity cards on or off for a room. Raises
+        ValueError for a room that does not exist."""
+        await self._set_metadata_key(
+            session, room_id, ACTIVITY_CARDS_OFF_KEY, None if enabled else True
         )
 
     async def main_agent_id(self, session: AsyncSession, room_id: str) -> str | None:
