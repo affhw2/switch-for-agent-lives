@@ -319,6 +319,8 @@ CURRENT = "current"
 
 _CONTROL_BODIES: dict[str, dict[str, str]] = {
     "reset": {"type": "session.reset"},
+    # agent-lives fork: a reset that rejoins without reading the room's history.
+    "reset-fresh": {"type": "session.reset"},
     "compact": {"type": "session.compact"},
     "interrupt": {"type": "turn.interrupt", "turnId": CURRENT},
 }
@@ -382,6 +384,9 @@ def room_control_frame(
     )
     frame["requesterName"] = requester_name
     frame["direct"] = direct
+    if action == "reset-fresh":
+        # agent-lives fork: the session rejoins without reading the history.
+        frame["fresh"] = True
     return frame
 
 
@@ -661,6 +666,12 @@ async def _decide_control_command(
 
         async def relay() -> None:
             if client._connections.relay_session_command(agent.id, frame):
+                if command == "reset-fresh" and event.room_seq:
+                    # agent-lives fork: everything up to the command counts
+                    # as read, so the rejoined session is not told to catch up.
+                    await client._event_buffer.mark_read_through(
+                        client.tenant_id, agent.id, meta.room_id, event.room_seq
+                    )
                 await _reply(client, room, event, texts.ack)
                 return
             await _reply(
@@ -671,8 +682,10 @@ async def _decide_control_command(
             )
 
         return ControlDecision(queued=None, answer=relay)
+    # agent-lives fork: a fresh reset is a reset to everything but the host.
+    base = "reset" if command == "reset-fresh" else command
     profile = agent.integration_profile or {}
-    level = (profile.get("command_capabilities") or {}).get(command, "unsupported")
+    level = (profile.get("command_capabilities") or {}).get(base, "unsupported")
 
     if level == "unsupported":
         return say(texts.unsupported)
@@ -705,17 +718,17 @@ async def _decide_control_command(
         caps = (runtime.control_capabilities or {}) if runtime else {}
         if not live:
             return say(texts.no_live_session)
-        if not caps.get(command):
+        if not caps.get(base):
             return say(texts.no_session)
 
     args = event.args
-    if command in ("reset", "compact"):
+    if base in ("reset", "compact"):
         args = role or ""
 
     decision = say(texts.ack)
     return ControlDecision(
         queued=CommandPayload(
-            command=command,
+            command=base,
             args=args,
             user_id=event.user_id,
             user_name=event.user_name,
@@ -771,6 +784,16 @@ _RESET = ControlTexts(
         "Switch Console, so my operator needs to reset it manually (e.g. by "
         "restarting my session)."
     ),
+)
+# agent-lives fork: `!reset-fresh`, a reset that rejoins without the history.
+_RESET_FRESH = ControlTexts(
+    ack=(
+        "Resetting my session — clearing context, then reconnecting to this "
+        "room without reading its history."
+    ),
+    unsupported=_RESET.unsupported,
+    no_live_session=_RESET.no_live_session,
+    no_session=_RESET.no_session,
 )
 _COMPACT = ControlTexts(
     ack="Compacting my session's context.",
@@ -831,6 +854,20 @@ async def _decide_reset(
     client: AgentRecipient, room: RoomRef, event: CommandEvent
 ) -> ControlDecision:
     return await _decide_control_command(client, room, event, "reset", _RESET)
+
+
+async def _cmd_reset_fresh(
+    client: AgentRecipient, room: RoomRef, event: CommandEvent, _is_direct: bool
+) -> None:
+    await _dispatch_control_command(client, room, event, "reset-fresh", _RESET_FRESH)
+
+
+async def _decide_reset_fresh(
+    client: AgentRecipient, room: RoomRef, event: CommandEvent
+) -> ControlDecision:
+    return await _decide_control_command(
+        client, room, event, "reset-fresh", _RESET_FRESH
+    )
 
 
 async def _cmd_compact(
@@ -2685,6 +2722,20 @@ COMMANDS: list[Command] = [
         # bare `!reset` (no target) addresses NO ONE, so it can never
         # accidentally reset every agent — that is the explicit
         # `!reset-all-agents` command instead.
+        addressed=_addressed_by_required_mentions,
+        admin_check=_check_control_target,
+    ),
+    # agent-lives fork.
+    Command(
+        "reset-fresh",
+        "Reset a targeted agent's session and reconnect it without reading "
+        "the room's history: earlier messages count as read. "
+        "Usage: `!reset-fresh @agent-name` (several names reset each).",
+        _cmd_reset_fresh,
+        decide=_decide_reset_fresh,
+        args_spec=(
+            CommandArg("target", "Agent name, alias, or role to reset", required=True),
+        ),
         addressed=_addressed_by_required_mentions,
         admin_check=_check_control_target,
     ),

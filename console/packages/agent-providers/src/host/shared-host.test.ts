@@ -1219,6 +1219,36 @@ it('reports what an ended turn spent on its row, and the row alone to a server t
   }
 }, 20000);
 
+it('tells a session reset fresh to rejoin without reading the history (agent-lives fork)', async () => {
+  const host = await start({ resettable: true });
+  try {
+    const reset: Command = {
+      ...relayed('current', 'room-reset-fresh', { type: 'session.reset' }),
+      origin: {
+        actorId: '@person:test',
+        surface: 'switch-web',
+        roomId: 'room',
+        threadId: null,
+        messageId: 'message-9',
+      },
+    };
+    const answer = await host.parent.ask({
+      type: 'command',
+      command: reset,
+      requesterName: 'louisa',
+      fresh: true,
+    });
+    expect(answer).toMatchObject({ ok: true, value: { status: 'applied' } });
+    await until(() => expect(host.turns).toHaveLength(1));
+    expect(host.turns[0]!.text).toContain('Connect to Switch room "room"');
+    expect(host.turns[0]!.text).toContain('do not call read_context');
+    expect(host.turns[0]!.text).not.toContain('and read_context before responding');
+    expect(host.turns[0]!.text).toContain('your session has been reset');
+  } finally {
+    expect(await host.stop()).toBeNull();
+  }
+}, 20000);
+
 it('tells the session to rejoin its room once a reset asked for there has applied', async () => {
   const host = await start({ resettable: true });
   try {

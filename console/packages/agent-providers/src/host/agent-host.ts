@@ -1346,7 +1346,7 @@ export async function runAgentHost(
       // A room control (!reset, !interrupt) typed in one of the agent's rooms,
       // which only Switch sees. Handed to the session's host like any other.
       onSessionCommand: async (relayed) => {
-        const { requesterName, direct, roomId, ...rest } = relayed;
+        const { requesterName, direct, fresh, roomId, ...rest } = relayed;
         const sessionId =
           rest.sessionId ?? (typeof roomId === 'string' ? placements.sessionIn(roomId) : null);
         if (!sessionId) {
@@ -1388,6 +1388,8 @@ export async function runAgentHost(
             command,
             requesterName: typeof requesterName === 'string' ? requesterName : null,
             direct: direct === true,
+            // agent-lives fork: `!reset-fresh`, a reset that rejoins without the history.
+            ...(fresh === true ? { fresh: true } : {}),
           },
           `command ${command.commandId}`,
           restarted || relaunched ? HOST_START_MS : 0

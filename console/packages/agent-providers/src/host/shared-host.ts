@@ -670,7 +670,8 @@ export async function runSharedHost(
     const followupFor = (
       command: Command,
       requesterName: string | null,
-      direct: boolean
+      direct: boolean,
+      fresh = false
     ): Followup | null => {
       // A direct chat's reset is meant to forget the conversation; its placement survives, so nothing is owed.
       if (direct && command.body.type === 'session.reset') return null;
@@ -690,6 +691,7 @@ export async function runSharedHost(
         actorId: command.origin.actorId,
         requesterName,
         surface: command.origin.surface,
+        ...(fresh && action === 'reset' ? { fresh: true } : {}),
       };
     };
     /** Queues the follow-up once; a replay after a restart finds it already recorded. */
@@ -824,7 +826,8 @@ export async function runSharedHost(
       command: Command,
       requesterName: string | null,
       direct: boolean,
-      attempt: number
+      attempt: number,
+      fresh = false
     ): void => {
       const startedAt = Date.now();
       const check = (): void => {
@@ -845,7 +848,8 @@ export async function runSharedHost(
           { ...command, commandId: deferredCommandId(command.commandId, attempt) },
           requesterName,
           direct,
-          busy ? DEFERRED_CONTROL_ATTEMPTS : attempt
+          busy ? DEFERRED_CONTROL_ATTEMPTS : attempt,
+          fresh
         ).catch((error: unknown) =>
           console.warn(`A held ${command.body.type} could not run: ${String(error)}`)
         );
@@ -857,7 +861,8 @@ export async function runSharedHost(
       value: unknown,
       requesterName: string | null,
       direct: boolean,
-      deferrals = 0
+      deferrals = 0,
+      fresh = false
     ): Promise<CommandStatus | string> => {
       executionSignal.throwIfAborted();
       active();
@@ -876,7 +881,7 @@ export async function runSharedHost(
       // about a conversation a reset or a restart has since replaced.
       if (command.epoch !== host!.snapshot().session.epoch)
         return 'STALE_EPOCH: the session has been reset or restarted since this command was made.';
-      const owed = followupFor(command, requesterName, direct);
+      const owed = followupFor(command, requesterName, direct, fresh);
       if (owed && !followups().some((record) => record.commandId === command.commandId))
         await state.journal.append(owed);
       const repeated = host!
@@ -899,7 +904,7 @@ export async function runSharedHost(
         deferrals < DEFERRED_CONTROL_ATTEMPTS &&
         (status.message ?? '').includes('SESSION_BUSY');
       if (hold) {
-        waitForIdleThenRun(command, requesterName, direct, deferrals + 1);
+        waitForIdleThenRun(command, requesterName, direct, deferrals + 1, fresh);
         if (deferrals === 0 && parentChannel && options.roomConnection)
           void parentChannel
             .ask({
@@ -1062,8 +1067,8 @@ export async function runSharedHost(
     parent?.serve({
       // Busy is announced before the reply, so a parent that has the reply has
       // already heard any change the command made.
-      command: async ({ command, requesterName, direct }) => {
-        const outcome = await run(command, requesterName, direct === true);
+      command: async ({ command, requesterName, direct, fresh }) => {
+        const outcome = await run(command, requesterName, direct === true, 0, fresh === true);
         announceBusy();
         if (typeof outcome === 'string') throw new Error(outcome);
         return outcome;

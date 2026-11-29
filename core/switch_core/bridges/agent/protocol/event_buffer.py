@@ -72,6 +72,7 @@ from sqlalchemy import (
     literal,
     select,
     text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, insert
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
@@ -1958,6 +1959,27 @@ class EventBuffer:
                 held.occupant_is_session = True
             if through_seq > held.caught_up_seq:
                 held.caught_up_seq = through_seq
+            await session.commit()
+
+    async def mark_read_through(
+        self, tenant_id: str, agent_id: str, room_id: str, through_seq: int
+    ) -> None:
+        """agent-lives fork: count the room as read through `through_seq` for
+        the agent, whoever occupies it, as a `!reset-fresh` asks.
+
+        The baseline only moves forward. A room the agent has no count in yet
+        is left alone.
+        """
+        async with tenant_session(self._session_factory, tenant_id) as session:
+            await session.execute(
+                update(AgentRoomRead)
+                .where(
+                    AgentRoomRead.agent_id == agent_id,
+                    AgentRoomRead.room_id == room_id,
+                    AgentRoomRead.caught_up_seq < through_seq,
+                )
+                .values(caught_up_seq=through_seq)
+            )
             await session.commit()
 
     async def unread(

@@ -44,6 +44,7 @@ _SLACK_DESCRIPTION_MAX = 100
 _SLACK_DESCRIPTIONS: dict[str, str] = {
     "help": "Show the commands",
     "reset": "Reset an agent's session",
+    "reset-fresh": "Reset an agent without its room history",
     "reset-all-agents": "Reset every agent's session here",
     "compact": "Compact an agent's context",
     "compact-all-agents": "Compact every agent's context here",

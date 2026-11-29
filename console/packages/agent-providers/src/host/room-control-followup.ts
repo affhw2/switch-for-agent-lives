@@ -10,6 +10,8 @@ export function roomControlFollowup(input: {
   threadId: string | null;
   actorId: string;
   requesterName: string | null;
+  /** agent-lives fork: a `!reset-fresh`, which rejoins without reading the room's history. */
+  fresh?: boolean;
 }): string {
   const done = input.action === 'reset' ? 'has been reset' : 'has been compacted';
   const thread = input.threadId ? ` in thread ${JSON.stringify(input.threadId)}` : '';
@@ -18,7 +20,9 @@ export function roomControlFollowup(input: {
     : '';
   return [
     `The requested ${input.action} completed successfully.`,
-    `Connect to Switch room ${JSON.stringify(input.roomId)} (reuse its connection if already connected) and read_context before responding.`,
+    input.fresh
+      ? `Connect to Switch room ${JSON.stringify(input.roomId)} (reuse its connection if already connected). This reset was asked for fresh: do not call read_context or read the room's earlier messages; start from what you are sent from now on.`
+      : `Connect to Switch room ${JSON.stringify(input.roomId)} (reuse its connection if already connected) and read_context before responding.`,
     `If you held a role in that room before the ${input.action}, re-assume it and follow its instructions; if it is unavailable, report that clearly instead of claiming it was restored. If you held no role, say nothing about roles.`,
     `Then post_message a short note in the room${thread}${mention} saying your session ${done} and whether you are ready to continue. Do not use send_targeted_message for it.`,
   ].join(' ');

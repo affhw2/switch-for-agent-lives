@@ -40,6 +40,8 @@ export const sharedStateRecordSchema = z.discriminatedUnion('type', [
     actorId: z.string(),
     requesterName: z.string().nullable(),
     surface: z.string(),
+    /** agent-lives fork: rejoin without reading the room's history. */
+    fresh: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('recover'),

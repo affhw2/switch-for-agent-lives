@@ -50,6 +50,8 @@ export const sessionRequestSchema = z.discriminatedUnion('type', [
     requesterName: z.string().nullable(),
     /** The command came from a direct chat; absent from a parent older than the field. */
     direct: z.boolean().optional(),
+    /** agent-lives fork: a `!reset-fresh`, which rejoins the room without reading its history. */
+    fresh: z.boolean().optional(),
   }),
   /** A room message the agent was addressed with, as the controller routed it. */
   z.object({

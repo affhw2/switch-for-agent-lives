@@ -150,3 +150,35 @@ class TestStripEmphasis:
 
     def test_bold_second_token_still_parsed(self) -> None:
         assert commands._mention_tokens("@*alice* @*manager*") == ["alice", "manager"]
+
+
+class TestResetFresh:
+    """agent-lives fork: `!reset-fresh @a` resets without the room's history."""
+
+    def test_registered_like_reset(self) -> None:
+        cmd = commands.COMMANDS_BY_NAME["reset-fresh"]
+        assert cmd.addressed is commands._addressed_by_required_mentions
+        assert cmd.decide is commands._decide_reset_fresh
+
+    def _frame(self, action: str) -> dict[str, object]:
+        return commands.room_control_frame(
+            agent_id="a",
+            session_id=None,
+            room_id="r",
+            action=action,
+            actor_id="u",
+            message_id="m",
+            thread_id=None,
+            surface="discord",
+            requester_name="Alex",
+            direct=False,
+            target_message_id=None,
+        )
+
+    def test_frame_is_a_reset_marked_fresh(self) -> None:
+        frame = self._frame("reset-fresh")
+        assert frame["fresh"] is True
+        assert frame["body"] == {"type": "session.reset"}
+
+    def test_plain_reset_is_not_fresh(self) -> None:
+        assert "fresh" not in self._frame("reset")
