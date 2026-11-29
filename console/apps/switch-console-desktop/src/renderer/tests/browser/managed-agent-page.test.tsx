@@ -209,7 +209,9 @@ it('lays out the agent the way a Console agent’s page does', () => {
     'Run in its own process',
   ])
     expect(text).toContain(row);
-  expect(container.querySelector('[title="/work/pm"]')?.textContent).toBe('/work/pm');
+  expect(container.querySelector<HTMLInputElement>('input[title="/work/pm"]')?.value).toBe(
+    '/work/pm'
+  );
   expect(text).not.toContain('Chosen by the machine');
   expect(disclosure().textContent).toContain('opus · high');
   expect(text).not.toContain('Unsaved changes');
