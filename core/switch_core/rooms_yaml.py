@@ -499,6 +499,10 @@ class RoomSpec(BaseModel):
     docs: list[DocSpec] = []
     # agent-lives fork: schedules set up as the room is created.
     schedules: list[ScheduleSpec] = []
+    # agent-lives fork: ``follow_ups: false`` creates the room with
+    # follow-ups off, as if ``!follow-ups off`` were said in it. Omitted, they
+    # are on, as for any new room.
+    follow_ups: bool = True
     # Agent name to the alias it can be addressed by in this room.
     aliases: dict[str, str] | None = None
     # Used only for a room inside a group's ``rooms:`` list, where each room
@@ -1244,6 +1248,19 @@ class RoomYamlService:
             failures=failures,
         )
 
+        if not spec.follow_ups:
+            # agent-lives fork: follow-ups off from the start.
+            try:
+                async with self._session_factory() as session:
+                    await self._room_store.set_follow_ups_enabled(
+                        session, room_id, False
+                    )
+                    await session.commit()
+            except Exception as e:  # noqa: BLE001 - reported on the result
+                failures.append(
+                    {"kind": "follow_ups", "id": "follow_ups", "error": str(e)}
+                )
+
         schedule_ids = await self._create_schedules(
             room_id,
             spec.schedules,
@@ -1894,6 +1911,11 @@ class RoomYamlService:
                 data["bridge"] = bridge_display_name
             data["channel_type"] = room.channel_type
             data["read_visibility"] = room.read_visibility
+            from switch_core.db.stores.room_store import follow_ups_enabled_in
+
+            if not follow_ups_enabled_in(room.metadata_):
+                # agent-lives fork: keep follow-ups off in a copy.
+                data["follow_ups"] = False
 
             if agents:
                 agent_ids = await self._room_store.get_agent_ids(session, room.id)

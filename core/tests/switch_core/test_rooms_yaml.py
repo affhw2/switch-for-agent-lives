@@ -3167,3 +3167,41 @@ async def test_export_writes_the_schedules_still_to_run(env):
     ]
     assert "schedules" not in await _svc(env).export(result.room_id, schedules=False)
 
+
+
+async def test_follow_ups_false_creates_the_room_with_them_off(env):
+    from switch_core.db.stores.room_store import RoomStore
+
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Quiet"
+          description: "d"
+          follow_ups: false
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    assert result.failed_attachments == []
+    async with env["session_factory"]() as session:
+        assert await RoomStore().follow_ups_enabled(session, result.room_id) is False
+    out = await _svc(env).export(result.room_id)
+    again, _ = _svc(env).parse(out)
+    assert again.follow_ups is False
+
+
+async def test_follow_ups_stay_on_when_left_out(env):
+    from switch_core.db.stores.room_store import RoomStore
+
+    spec, _ = _svc(env).parse(
+        """
+        room:
+          name: "Chatty"
+          description: "d"
+        """
+    )
+    result = await _svc(env).provision(spec, user_id=env["user_id"], is_admin=False)
+
+    async with env["session_factory"]() as session:
+        assert await RoomStore().follow_ups_enabled(session, result.room_id) is True
+    assert "follow_ups" not in await _svc(env).export(result.room_id)

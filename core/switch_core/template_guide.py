@@ -122,6 +122,7 @@ existing agent may stand in for it.
   schedules: [{agents: [agent keys or names in the room], text,
                cron: "0 9 * * *" | run_at: ISO time with offset,
                timezone: America/New_York}]   # posted on a timer
+  follow_ups: false              # start with !follow-ups off (default on)
   packages: [{id: package id} or {name: package name}]   # packages that
                                  # exist, attached as they are
   kickoff: text                  # posted once the room exists
