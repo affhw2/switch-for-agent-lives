@@ -137,6 +137,10 @@ function isReset(command: Record<string, unknown>): boolean {
   return z.object({ type: z.literal('session.reset') }).safeParse(command.body).success;
 }
 
+function isCompact(command: Record<string, unknown>): boolean {
+  return z.object({ type: z.literal('session.compact') }).safeParse(command.body).success;
+}
+
 function isRetry(command: Record<string, unknown>): boolean {
   return z.object({ type: z.literal('message.retry') }).safeParse(command.body).success;
 }
@@ -1365,8 +1369,12 @@ export async function runAgentHost(
         // A retry is for a turn that failed, and a failure can take the session's
         // host down with it (a provider error faults it): started again, as a
         // room message would start it, rather than dropped for not running.
+        // agent-lives fork: so is a reset or compaction for a session whose host
+        // stopped (Console restarted, or it parked after a day idle). Dropped,
+        // the old conversation would quietly resume at its next message.
         const relaunched =
-          isRetry(command) && !links.ready(sharedSessionRoot(sessionId))
+          (isRetry(command) || isReset(command) || isCompact(command)) &&
+          !links.ready(sharedSessionRoot(sessionId))
             ? await sessionConfig(sessionId).then(async (config) => {
                 if (!config) return false;
                 await launch(config);

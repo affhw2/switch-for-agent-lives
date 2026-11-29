@@ -2145,6 +2145,50 @@ it('starts the host of a session a failure took down, to hand it a retry', async
   }
 });
 
+it('starts the host of a stopped session to hand it a reset or compaction (agent-lives fork)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'shared-watch-reset-'));
+  roots.push(root);
+  paths.root = root;
+  const config = await spawning(root);
+  const parked = await existing(root, config);
+  const hosts = sessionHosts();
+  vi.mocked(ensureSharedProcess).mockImplementation(async ({ root: sessionRoot }) => {
+    await hosts.start(sessionRoot);
+    return { created: false };
+  });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const abort = new AbortController();
+  const run = runAgentHost(
+    root,
+    config,
+    abort.signal,
+    hosts.supervision,
+    new WatcherControl(),
+    openSwitchStream
+  );
+  const reset = {
+    sessionId: parked.sessionId,
+    commandId: 'reset-1',
+    body: { type: 'session.reset' },
+  };
+  try {
+    await eventually(() => streams.length === 1);
+    await streams[0]!.onSessionCommand!(reset);
+    expect(vi.mocked(ensureSharedProcess).mock.calls.map(([input]) => input.root)).toEqual([
+      parked.sessionRoot,
+    ]);
+    expect(hosts.to(parked.sessionRoot)).toEqual([
+      { type: 'command', command: reset, requesterName: null, direct: false },
+    ]);
+    expect(
+      warn.mock.calls.some((call) => String(call[0]).includes('Dropped command reset-1'))
+    ).toBe(false);
+  } finally {
+    abort.abort();
+    await run;
+  }
+});
+
 it('stops stating a session placed in a room Switch says the agent is not in, and keeps the rest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'shared-watch-gone-room-'));
   roots.push(root);
