@@ -90,6 +90,13 @@ const ChatConfiguration = observer(function ChatConfiguration({
                 canUnlink: chat.canManage,
               }}
             />
+            {/* agent-lives fork: a group chat is a room, and the server already
+                schedules in it; only this panel left the section out. */}
+            <SchedulesSection
+              workspaceId={workspaceId}
+              room={detail.data}
+              permissions={{ canManage: chat.canManage }}
+            />
             <RoomInfoSection room={detail.data} />
           </>
         )}
