@@ -1312,11 +1312,16 @@ class MessageRouter:
         *,
         sender_client_id: str | None,
     ) -> _Plan:
-        # Nobody's own event is the row they wrote themselves.
+        # Nobody's own event is the row they wrote themselves, except a room
+        # command: an agent may send `!reset @itself` (agent-lives fork), and
+        # the command's own addressing and policy decide who acts on it.
+        is_command = (
+            isinstance(event, InboundCustomEvent) and event.event_type == _COMMAND_EVENT
+        )
         recipients = [
             self._recipient(reads, member)
             for member in reads.members
-            if member.client_id != sender_client_id
+            if is_command or member.client_id != sender_client_id
         ]
         if isinstance(event, InboundMembership):
             return await self._decide_arrival(

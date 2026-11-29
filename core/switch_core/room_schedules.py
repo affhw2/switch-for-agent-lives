@@ -42,13 +42,15 @@ from switch_core.authz import Principal
 from switch_core.clients.actor import SystemActor
 from switch_core.clients.admin_messages import OnBehalfOf
 from switch_core.clients.client_lifecycle_service import ClientLifecycleService
-from switch_core.db.models import Room, RoomSchedule, User
+from switch_core.chats import MEMBER_CLIENT_TYPE
+from switch_core.db.models import Agent, Client, Room, RoomSchedule, User
 from switch_core.db.session_scope import tenant_session
 from switch_core.db.stores.agent_store import AgentStore
 from switch_core.db.stores.room_schedule_store import RoomScheduleStore
 from switch_core.db.stores.room_store import RoomStore
 from switch_core.db.stores.user_store import UserStore
 from switch_core.db.tenant_lookup import all_tenant_ids
+from switch_core.events import COMMAND_EVENT_TYPE
 from switch_core.ownership import Fence, OwnedKind, Ownership
 from switch_core.room_policy import RoomCaller
 from switch_core.tenant_context import no_tenant
@@ -148,6 +150,28 @@ def scheduled_text(
         f"{text}\n\n(Scheduled for {local:%Y-%m-%d %H:%M} {schedule.timezone}; "
         "sent late because Switch was not running then.)"
     )
+
+
+def scheduled_command(
+    schedule: RoomSchedule, agent_names: list[str]
+) -> tuple[str, str] | None:
+    """`(name, args)` when a schedule's text is a room command (`!reset`),
+    with each addressed agent not already named in it added as a target;
+    else None. agent-lives fork."""
+    # Imported here: the command table pulls in the agent protocol.
+    from switch_core.bridges.agent.commands import COMMANDS_BY_NAME
+
+    text = schedule.text.strip()
+    if not text.startswith("!"):
+        return None
+    parts = text.split(None, 1)
+    name = parts[0][1:]
+    if name not in COMMANDS_BY_NAME:
+        return None
+    args = parts[1].strip() if len(parts) > 1 else ""
+    named = set(args.split())
+    extra = [f"@{n}" for n in agent_names if f"@{n}" not in named]
+    return name, " ".join([*extra, args] if args else extra).strip()
 
 
 async def skip_missed_runs(
@@ -253,6 +277,25 @@ class RoomScheduler:
             room,
             "configure",
         )
+
+    async def _speaker_transport_id(
+        self, db: AsyncSession, tenant_id: str, creator: User, setter: Agent | None
+    ) -> tuple[str, str] | None:
+        """The transport id and name a scheduled command is sent as: the
+        agent that set it, else the person's own member client."""
+        if setter is not None:
+            client = await db.get(Client, setter.client_id)
+            return (client.transport_user_id, setter.name) if client else None
+        client = (
+            await db.execute(
+                select(Client).where(
+                    Client.tenant_id == tenant_id,
+                    Client.user_id == creator.id,
+                    Client.type == MEMBER_CLIENT_TYPE,
+                )
+            )
+        ).scalar_one_or_none()
+        return (client.transport_user_id, creator.name) if client else None
 
     async def _database_now(self) -> datetime:
         """The database's clock, which every pod shares, so whichever pod owns
@@ -378,6 +421,33 @@ class RoomScheduler:
             await admin.send_notice(
                 room.transport_room_id,
                 "Paused a schedule: none of the agents it was for are in this room any more.",
+            )
+            return
+        command = scheduled_command(schedule, names)
+        if command is not None:
+            # agent-lives fork: a schedule whose text is a room command
+            # (`!reset`) runs it, as whoever set the schedule: the agent that
+            # set it, or the person, so the room's command policy judges it
+            # as theirs. The addressed agents become its targets.
+            name, args = command
+            async with tenant_session(self._sessions, tenant_id) as db:
+                speaker = await self._speaker_transport_id(db, tenant_id, creator, setter)
+            if speaker is None:
+                await admin.send_notice(
+                    room.transport_room_id,
+                    f"Couldn't run the scheduled `!{name}`: Switch couldn't find "
+                    "who set it up as a member of this workspace.",
+                )
+                return
+            await admin.send_event(
+                room.transport_room_id,
+                COMMAND_EVENT_TYPE,
+                {
+                    "command": name,
+                    "args": args,
+                    "user_id": speaker[0],
+                    "user_name": speaker[1],
+                },
             )
             return
         await admin.send_platform_message(

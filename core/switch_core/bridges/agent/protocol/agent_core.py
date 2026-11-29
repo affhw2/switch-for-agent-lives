@@ -135,6 +135,8 @@ from switch_core.db.stores.room_store import visible_to_agent
 from switch_core.db.stores.user_store import UserStore
 from switch_core.db.tenant_lookup import all_tenant_ids
 from switch_core.deeplinks import deeplink_for_platform
+from switch_core.events import COMMAND_EVENT_TYPE
+from switch_core.transport.content import thread_relation
 from switch_core.events import (
     LlmCallReport as RoomLlmCallReport,
 )
@@ -2015,6 +2017,24 @@ class AgentCore:
             thread_root_id = await self._resolve_thread_root(
                 client, room.transport_room_id, thread_id
             )
+        command = _agent_room_command(content) if ui is None else None
+        if command is not None:
+            # agent-lives fork: an agent's `!command` runs as the command a
+            # person typing it would run, sent as the agent, so the room's
+            # command policy (`_room_decision`) judges it as the agent's.
+            name, args = command
+            command_content: dict[str, object] = {
+                "command": name,
+                "args": args,
+                "user_id": client.transport_user_id,
+                "user_name": client.display_name,
+            }
+            if thread_root_id is not None:
+                command_content["m.relates_to"] = thread_relation(thread_root_id)
+            event_id = await client.send_event(
+                room.transport_room_id, COMMAND_EVENT_TYPE, command_content
+            )
+            return SentMessage(event_id=event_id, trust=None)
         ui_dropped = False
         if ui is None:
             delivered, pending_alert, verdict = await self._enforce_trust(
@@ -5405,6 +5425,23 @@ class AgentCore:
         """
         await self.require_room_member(agent_id, room_id)
         return {"verdict": POST_INVOCATION_OK}
+
+
+def _agent_room_command(body: str) -> tuple[str, str] | None:
+    """`(name, args)` when an agent's message is a room command Switch has
+    (`!reset @hearth-1`), split as a platform bridge splits a typed one; else
+    None, so "!important" stays a message. agent-lives fork."""
+    # Imported here: the command table imports this module.
+    from switch_core.bridges.agent.commands import COMMANDS_BY_NAME
+
+    text = body.strip()
+    if not text.startswith("!"):
+        return None
+    parts = text.split(None, 1)
+    name = parts[0][1:]
+    if name not in COMMANDS_BY_NAME:
+        return None
+    return name, parts[1].strip() if len(parts) > 1 else ""
 
 
 def _check_schedule_text(text: str) -> None:
