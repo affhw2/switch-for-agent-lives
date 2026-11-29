@@ -36,6 +36,24 @@ export function roomControlRefusal(action: 'reset' | 'compact', reason: string |
   return `I couldn't ${action} my session: ${reason?.replace(/^Error: /, '') || 'the session refused it.'}`;
 }
 
+// agent-lives fork: a reset or compaction asked for mid-turn is held until the session is idle.
+/** How often a held reset or compaction checks whether the session is idle. */
+export const DEFERRED_CONTROL_POLL_MS = 2_000;
+/** How long a held reset or compaction waits before it is refused after all. */
+export const DEFERRED_CONTROL_LIMIT_MS = 15 * 60_000;
+/** How many times a held control may find the session busy again just as it runs. */
+export const DEFERRED_CONTROL_ATTEMPTS = 5;
+
+/** The command id of a held control's nth try, fixed by the command it holds. */
+export function deferredCommandId(commandId: string, attempt: number): string {
+  return `${commandId}:after-turn-${attempt}`;
+}
+
+/** What the room is told when a reset or compaction waits for the current turn. */
+export function roomControlHeld(action: 'reset' | 'compact'): string {
+  return `I'm in the middle of a turn, so I'll ${action} my session as soon as it ends.`;
+}
+
 /** What the room is told when the session could not run a message's turn again. */
 export function retryRefusal(reason: string | null): string {
   if (reason?.includes('SESSION_BUSY'))

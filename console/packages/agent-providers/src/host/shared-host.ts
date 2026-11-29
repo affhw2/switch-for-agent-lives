@@ -13,9 +13,14 @@ import { agentHasOwnUser } from './host-permissions';
 import { describeToolsFor } from './mcp-tool-descriptions';
 import { Redactions } from './redaction';
 import {
+  DEFERRED_CONTROL_ATTEMPTS,
+  DEFERRED_CONTROL_LIMIT_MS,
+  DEFERRED_CONTROL_POLL_MS,
+  deferredCommandId,
   followupCommandId,
   retryRefusal,
   roomControlFollowup,
+  roomControlHeld,
   roomControlRefusal,
 } from './room-control-followup';
 import { SharedRoomInbox, type roomConnectionSchema } from './room-inbox';
@@ -809,11 +814,50 @@ export async function runSharedHost(
         return { note: roomInstructionsUnreadNote(roomId, reason), instructions: null };
       }
     };
+    /**
+     * agent-lives fork: a room reset or compaction that arrives while the
+     * session is working (an agent's own `!reset @itself`, sent mid-turn) is
+     * held until the session is idle, then run, instead of being refused.
+     * A reset made meanwhile by anything else makes it moot.
+     */
+    const waitForIdleThenRun = (
+      command: Command,
+      requesterName: string | null,
+      direct: boolean,
+      attempt: number
+    ): void => {
+      const startedAt = Date.now();
+      const check = (): void => {
+        if (executionSignal.aborted) return;
+        const snapshot = host!.snapshot();
+        if (snapshot.session.epoch !== command.epoch) return;
+        const busy =
+          snapshot.session.status !== 'ready' ||
+          snapshot.turns.some((turn) => turn.status === 'running' || turn.status === 'queued') ||
+          snapshot.requests.some((r) => r.state === 'open' || r.state === 'submitting');
+        const timedOut = Date.now() - startedAt >= DEFERRED_CONTROL_LIMIT_MS;
+        if (busy && !timedOut) {
+          setTimeout(check, DEFERRED_CONTROL_POLL_MS);
+          return;
+        }
+        // Still busy after the limit: run it once more without holding, so the room hears the refusal.
+        void run(
+          { ...command, commandId: deferredCommandId(command.commandId, attempt) },
+          requesterName,
+          direct,
+          busy ? DEFERRED_CONTROL_ATTEMPTS : attempt
+        ).catch((error: unknown) =>
+          console.warn(`A held ${command.body.type} could not run: ${String(error)}`)
+        );
+      };
+      setTimeout(check, DEFERRED_CONTROL_POLL_MS);
+    };
     /** Runs a command, answering with what the host recorded for it, or why it did not run. */
     const run = async (
       value: unknown,
       requesterName: string | null,
-      direct: boolean
+      direct: boolean,
+      deferrals = 0
     ): Promise<CommandStatus | string> => {
       executionSignal.throwIfAborted();
       active();
@@ -847,9 +891,31 @@ export async function runSharedHost(
         .snapshot()
         .commandStatuses.find((entry) => entry.commandId === command.commandId);
       if (owed && status?.status === 'applied') await sendFollowup(owed);
+      // agent-lives fork: busy now is not a refusal; hold the control until the turn ends.
+      const hold =
+        owed !== null &&
+        status?.status === 'rejected' &&
+        !repeated &&
+        deferrals < DEFERRED_CONTROL_ATTEMPTS &&
+        (status.message ?? '').includes('SESSION_BUSY');
+      if (hold) {
+        waitForIdleThenRun(command, requesterName, direct, deferrals + 1);
+        if (deferrals === 0 && parentChannel && options.roomConnection)
+          void parentChannel
+            .ask({
+              type: 'room-reply',
+              roomId: owed!.roomId,
+              threadId: owed!.threadId,
+              body: roomControlHeld(owed!.action),
+            })
+            .catch((error: unknown) =>
+              console.warn(`Could not tell room ${owed!.roomId} its ${owed!.action} is held: ${String(error)}`)
+            );
+      }
       // Switch already told the room the control is under way; a refusal is answered there too.
       if (
         owed &&
+        !hold &&
         status?.status === 'rejected' &&
         !repeated &&
         parentChannel &&

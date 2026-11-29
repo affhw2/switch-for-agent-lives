@@ -1320,8 +1320,8 @@ it('still owes the follow-up for a compaction asked for in a direct chat', async
   }
 }, 20000);
 
-it('tells the room at once when it refuses a compaction asked for there mid-turn', async () => {
-  const host = await start({ rooms: true });
+it('holds a compaction asked for mid-turn and runs it once the turn ends (agent-lives fork)', async () => {
+  const host = await start({ rooms: true, compactable: true });
   const asks = () =>
     host.parent.sent.filter(
       (message): message is typeof message & { id: number; ask: Record<string, unknown> } =>
@@ -1353,12 +1353,24 @@ it('tells the room at once when it refuses a compaction asked for there mid-turn
       type: 'room-reply',
       roomId: 'room',
       threadId: 'thread',
-      body: "I can't compact my session while I'm working on a turn. Ask again once I've finished, or stop the turn first.",
+      body: "I'm in the middle of a turn, so I'll compact my session as soon as it ends.",
     });
     // Asked again (a relay retried), the room is not told twice.
     await host.parent.ask({ type: 'command', command: compact, requesterName: null });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(asks()).toHaveLength(1);
+    // The turn ends: the held compaction runs, and its follow-up rejoins the room.
+    host.emit({
+      type: 'turn.completed',
+      turnId: host.turns[0]!.turnId,
+      outcome: 'completed',
+      usage: [],
+    });
+    await until(() => expect(host.turns).toHaveLength(2));
+    expect(host.turns[1]!.text).toContain('Connect to Switch room "room"');
+    expect(asks().map((message) => message.ask.body)).not.toContainEqual(
+      expect.stringContaining("I can't compact")
+    );
   } finally {
     await host.stop();
   }
