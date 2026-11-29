@@ -161,6 +161,20 @@ async def _addressed_by_required_first_mention(
     return await _first_token_is_me(client, tokens[0], room_id)
 
 
+async def _addressed_by_required_mentions(
+    client: AgentRecipient, args: str, room_id: str
+) -> bool:
+    """Targeting for `!reset` / `!compact` / `!interrupt` (agent-lives fork):
+    EVERY `@token` addresses the agent it names (by name, alias or a role it
+    holds), so `!reset @a @b` acts on both. A missing target still addresses
+    no one; `!reset-all-agents` remains the explicit whole-room command.
+    """
+    for token in _mention_tokens(args):
+        if await _first_token_is_me(client, token, room_id):
+            return True
+    return False
+
+
 async def _addressed_everyone(client: AgentRecipient, args: str, room_id: str) -> bool:
     """Targeting for room-wide control commands (`!reset-all-agents`): every
     agent is addressed regardless of args, so the command always fans out to
@@ -201,7 +215,7 @@ async def _check_control_target(
         )
         return
 
-    target = tokens[0]
+    # agent-lives fork: every @token is a target, so check each one.
     async with host.session_factory() as session:
         agent_ids = await host._room_store.get_agent_ids(session, meta.room_id)
         names: list[str] = []
@@ -212,20 +226,22 @@ async def _check_control_target(
         aliases = await host._room_store.list_aliases(session, meta.room_id)
         roles = await host._room_role_store.list_roles(session, meta.room_id)
 
-    target_lc = target.lower()
-    known = (
-        target_lc in {n.lower() for n in names}
-        or target_lc in {a.lower() for a in aliases.values()}
-        or target_lc in {r.name.lower() for r in roles}
+    known_names = (
+        {n.lower() for n in names}
+        | {a.lower() for a in aliases.values()}
+        | {r.name.lower() for r in roles}
     )
-    if known:
+    unknown = [token for token in tokens if token.lower() not in known_names]
+    if not unknown:
         return
 
+    listed = ", ".join(f"`@{token}`" for token in unknown)
+    verb = "is not an agent or role" if len(unknown) == 1 else "are not agents or roles"
     await _reply(
         host,
         room,
         event,
-        f"`@{target}` is not an agent or role in this room. Run `!list-agents` "
+        f"{listed} {verb} in this room. Run `!list-agents` "
         "to see the agents here, or `!roles` for the roles.",
     )
 
@@ -2658,7 +2674,7 @@ COMMANDS: list[Command] = [
     Command(
         "reset",
         "Reset a targeted agent's session (clears context, then reconnects). "
-        "Usage: `!reset @agent-name` or `!reset @role` (the role's holder). "
+        "Usage: `!reset @agent-name` or `!reset @role` (the role's holder); "
         "A target is required — use `!reset-all-agents` to reset everyone.",
         _cmd_reset,
         decide=_decide_reset,
@@ -2669,7 +2685,7 @@ COMMANDS: list[Command] = [
         # bare `!reset` (no target) addresses NO ONE, so it can never
         # accidentally reset every agent — that is the explicit
         # `!reset-all-agents` command instead.
-        addressed=_addressed_by_required_first_mention,
+        addressed=_addressed_by_required_mentions,
         admin_check=_check_control_target,
     ),
     Command(
@@ -2683,7 +2699,7 @@ COMMANDS: list[Command] = [
     Command(
         "compact",
         "Compact a targeted agent's session context. "
-        "Usage: `!compact @agent-name` or `!compact @role` (the role's holder). "
+        "Usage: `!compact @agent-name` or `!compact @role` (the role's holder); "
         "A target is required — use `!compact-all-agents` for everyone.",
         _cmd_compact,
         decide=_decide_compact,
@@ -2694,7 +2710,7 @@ COMMANDS: list[Command] = [
         ),
         # Require an explicit target — see `reset` — so a bare `!compact` never
         # fans out to the whole room by accident.
-        addressed=_addressed_by_required_first_mention,
+        addressed=_addressed_by_required_mentions,
         admin_check=_check_control_target,
     ),
     Command(
@@ -2708,7 +2724,7 @@ COMMANDS: list[Command] = [
     Command(
         "interrupt",
         "Interrupt a targeted agent's current turn. "
-        "Usage: `!interrupt @agent-name` or `!interrupt @role` (the role's holder). "
+        "Usage: `!interrupt @agent-name` or `!interrupt @role` (the role's holder); "
         "A target is required — use `!interrupt-all-agents` for everyone.",
         _cmd_interrupt,
         decide=_decide_interrupt,
@@ -2717,7 +2733,7 @@ COMMANDS: list[Command] = [
                 "target", "Agent name, alias, or role to interrupt", required=True
             ),
         ),
-        addressed=_addressed_by_required_first_mention,
+        addressed=_addressed_by_required_mentions,
         admin_check=_check_control_target,
     ),
     Command(

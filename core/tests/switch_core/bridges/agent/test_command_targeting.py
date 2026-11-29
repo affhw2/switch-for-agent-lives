@@ -89,12 +89,52 @@ class TestResetTargeting:
             assert allv in commands.COMMANDS_BY_NAME
             assert (
                 commands.COMMANDS_BY_NAME[one].addressed
-                is commands._addressed_by_required_first_mention
+                is commands._addressed_by_required_mentions
             )
             assert (
                 commands.COMMANDS_BY_NAME[allv].addressed
                 is commands._addressed_everyone
             )
+
+
+class TestResetSeveralTargets:
+    """agent-lives fork: `!reset @a @b` resets every agent it names."""
+
+    async def test_every_named_agent_is_addressed(self) -> None:
+        for name in ("alice", "bob"):
+            assert (
+                await commands._addressed_by_required_mentions(
+                    _addr_client(name), "@alice @bob", "r"
+                )
+                is True
+            )
+
+    async def test_an_agent_not_named_is_not_addressed(self) -> None:
+        assert (
+            await commands._addressed_by_required_mentions(
+                _addr_client("carol"), "@alice @bob", "r"
+            )
+            is False
+        )
+
+    async def test_a_role_anywhere_in_the_list_addresses_its_holder(self) -> None:
+        client = _addr_client("bob", held_role="manager")
+        assert (
+            await commands._addressed_by_required_mentions(client, "@alice @manager", "r")
+            is True
+        )
+
+    async def test_bare_reset_still_addresses_no_one(self) -> None:
+        assert (
+            await commands._addressed_by_required_mentions(_addr_client("alice"), "", "r")
+            is False
+        )
+
+    def test_retry_keeps_first_mention_targeting(self) -> None:
+        assert (
+            commands.COMMANDS_BY_NAME["retry"].addressed
+            is commands._addressed_by_required_first_mention
+        )
 
 
 class TestStripEmphasis:
