@@ -4477,7 +4477,8 @@ class AgentCore:
         self, session: AsyncSession, agent_id: str, room_id: str
     ) -> Agent:
         """The calling agent, once it may change the room's schedules: its owner
-        may manage the room, and the agent is in it."""
+        may manage the room. agent-lives fork: the agent need not be in the
+        room; its schedules still post as it."""
         agent, owner_id, owner_is_admin = await self._resolve_acting_identity(
             session, agent_id
         )
@@ -4506,10 +4507,6 @@ class AgentCore:
                 "Changing a room's schedules takes the right to manage the room "
                 "(its owner, a room admin or a workspace admin), and your owner "
                 "does not have it here."
-            )
-        if agent_id not in set(await self.room_store.get_agent_ids(session, room_id)):
-            raise PermissionError(
-                "You can only set up schedules in a room you are in: they are posted as you."
             )
         return agent
 

@@ -155,17 +155,36 @@ async def test_an_agent_others_may_address_is_refused_in_its_owners_room(
         )
 
 
-async def test_an_agent_cannot_schedule_into_a_room_it_is_not_in(
+async def test_an_agent_schedules_into_a_room_its_owner_manages_without_joining_it(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    room, owner, _, _ = await _room_with(session_factory, caller_owns_room=True)
+    """agent-lives fork: Forge keeps meal rooms' schedules without joining them."""
+    room, owner, caller, _ = await _room_with(session_factory, caller_owns_room=True)
     async with session_factory() as session:
         outsider = await _agent(session, owner, "outsider")
         await session.commit()
 
-    with pytest.raises(PermissionError, match="room you are in"):
+    view = await _core(session_factory).create_room_schedule(
+        outsider.id, room.id, agents=[caller.name], text="Hello.", **WEEKDAYS
+    )
+
+    assert view["set_up_by_you"] is True and view["agents"] == [caller.name]
+    async with session_factory() as session:
+        assert outsider.id not in set(await ROOMS.get_agent_ids(session, room.id))
+
+
+async def test_an_agent_outside_a_room_its_owner_cannot_manage_is_refused(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    room, _, caller, _ = await _room_with(session_factory, caller_owns_room=False)
+    async with session_factory() as session:
+        owner = await _user(session, "outsider-owner")
+        outsider = await _agent(session, owner, "outsider")
+        await session.commit()
+
+    with pytest.raises(PermissionError, match="manage the room"):
         await _core(session_factory).create_room_schedule(
-            outsider.id, room.id, agents=[], text="Hello.", **WEEKDAYS
+            outsider.id, room.id, agents=[caller.name], text="Hello.", **WEEKDAYS
         )
 
 

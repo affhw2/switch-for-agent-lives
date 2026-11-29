@@ -390,19 +390,23 @@ async def test_a_schedule_an_agent_set_up_is_posted_as_that_agent(
     assert speaker.agent_id is not None
 
 
-async def test_a_schedule_whose_agent_left_the_room_is_paused_and_the_room_told(
+async def test_a_schedule_set_by_an_agent_outside_the_room_still_posts_as_it(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    """agent-lives fork: the setter need not be in the room (Forge)."""
     due = _utc(2026, 11, 4, 9, 0)
-    room, schedule_id, _ = await _schedule(session_factory, setter="minder", due_at=due)
+    room, schedule_id, author = await _schedule(
+        session_factory, setter="minder", due_at=due
+    )
     admin = _Admin()
 
     await _scheduler(session_factory, admin).fire_due(due)
 
-    assert admin.posts == []
-    [(told, notice)] = admin.notices
-    assert told == room and "the agent that set it up is no longer" in notice
-    assert (await _stored(session_factory, schedule_id)).paused is True
+    [(posted_in, body, speaker)] = admin.posts
+    assert (posted_in, body) == (room, "@triage Summarise the new issues.")
+    assert speaker is not None and (speaker.user_id, speaker.name) == (author, "minder")
+    assert admin.notices == []
+    assert (await _stored(session_factory, schedule_id)).paused is False
 
 
 async def test_a_process_that_cannot_post_leaves_the_run_for_one_that_can(

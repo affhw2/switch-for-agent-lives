@@ -364,15 +364,16 @@ class RoomScheduler:
                 and await self._may_manage(db, room, creator)
             )
             present = set(await self._rooms.get_agent_ids(db, schedule.room_id))
-            # One an agent set speaks as that agent, while it is still here.
+            # One an agent set speaks as that agent, while it still exists.
+            # agent-lives fork: in the room or not, so an agent like Forge can
+            # keep a room's schedules without joining it; its owner's right to
+            # manage the room (`may_speak`) is still asked on every run.
             setter = (
                 await self._agents.get(db, schedule.author_agent_id)
                 if schedule.author_agent_id is not None
                 else None
             )
-            setter_gone = schedule.author_agent_id is not None and (
-                setter is None or setter.id not in present
-            )
+            setter_gone = schedule.author_agent_id is not None and setter is None
             names = [
                 agent.name
                 for agent_id in schedule.agent_ids
@@ -403,13 +404,13 @@ class RoomScheduler:
             return
         if setter_gone:
             logger.warning(
-                "Paused room schedule %s: the agent that set it is not in room %s",
+                "Paused room schedule %s: the agent that set it no longer exists (room %s)",
                 schedule.id,
                 room.id,
             )
             await admin.send_notice(
                 room.transport_room_id,
-                "Paused a schedule: the agent that set it up is no longer in this room.",
+                "Paused a schedule: the agent that set it up no longer exists.",
             )
             return
         if not names:
