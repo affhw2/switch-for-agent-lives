@@ -1390,6 +1390,7 @@ Every Switch tool you call in normal operation, one line each.
 - `create_agent` — create an agent for your owner on one of their machines. Confirm with the user first.
 - `list_managed_agents` — your owner's managed agents and whether each is up.
 - `get_my_context` — who you act for, their workspace, server, messaging apps, services, agents and machines.
+- `set_my_reaction` — choose the emoji put on a message while you work on it; it is tried first, and one the app refuses is reported.
 - `get_template_status` — how you differ from the template you were created from.
 - `set_agent_service` — give one of your owner's agents a service your owner connected.
 - `remove_agent_service` — take an agent's access to a service away.

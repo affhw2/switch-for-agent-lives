@@ -18,6 +18,7 @@ from typing import Any
 import discord
 import pytest
 
+from switch_core import agent_reaction
 from switch_core.bridges.collaboration.adapter import (
     ActivityMarkRefused,
     RequestCard,
@@ -112,6 +113,14 @@ class _Message:
 
     async def create_thread(self, *, name: str) -> Any:
         return self.channel.open_thread(self.id, name)
+
+    async def add_reaction(self, emoji: str) -> None:
+        if self.channel.reaction_error is not None:
+            raise self.channel.reaction_error
+        self.channel.reactions.append((emoji, True))
+
+    async def remove_reaction(self, emoji: str, user: Any) -> None:
+        self.channel.reactions.append((emoji, False))
 
 
 class _PartialMessage:
@@ -375,7 +384,7 @@ def test_discord_names_the_asker_because_nothing_else_reaches_them() -> None:
     assert adapter.broadcasts_thread_replies is False
     assert adapter.separate_attention_slot is True
     assert adapter.supports_activity_reactions is True
-    assert adapter.activity_reactions_per_agent is False
+    assert adapter.activity_reactions_per_agent is True
 
 
 # ── Posting ──────────────────────────────────────────────────────────────────
@@ -925,8 +934,9 @@ async def test_an_unreadable_history_is_not_a_missing_card(
 
 
 async def test_one_mark_is_shared_between_agents_and_not_added_twice() -> None:
-    """Every agent posts through one bot application here, so there is one
-    reaction between them; the publisher counts who is still holding it."""
+    """Every agent posts through one bot application here, so agents with the
+    same emoji share one reaction, and it stays until the last lets go."""
+    agent_reaction.forget_all()
     adapter, channel, _thread, _webhook = _guild_setup()
 
     ref = f"{CHANNEL_ID}:{ROOT_MESSAGE_ID}"
@@ -939,8 +949,75 @@ async def test_one_mark_is_shared_between_agents_and_not_added_twice() -> None:
     await adapter.mark_activity(
         str(CHANNEL_ID), ref, agent_name="my-agent", mark="working", on=False
     )
+    assert channel.reactions == [("👀", True)]
 
+    await adapter.mark_activity(
+        str(CHANNEL_ID), ref, agent_name="other-agent", mark="working", on=False
+    )
     assert channel.reactions == [("👀", True), ("👀", False)]
+
+
+async def test_an_agent_with_its_own_emoji_marks_with_it() -> None:
+    agent_reaction.forget_all()
+    agent_reaction.remember("bookmark", "🔖")
+    adapter, channel, _thread, _webhook = _guild_setup()
+
+    ref = f"{CHANNEL_ID}:{ROOT_MESSAGE_ID}"
+    await adapter.mark_activity(
+        str(CHANNEL_ID), ref, agent_name="bookmark", mark="working", on=True
+    )
+    await adapter.mark_activity(
+        str(CHANNEL_ID), ref, agent_name="hearth-1", mark="working", on=True
+    )
+    await adapter.mark_activity(
+        str(CHANNEL_ID), ref, agent_name="bookmark", mark="working", on=False
+    )
+
+    assert channel.reactions == [("🔖", True), ("👀", True), ("🔖", False)]
+    agent_reaction.forget_all()
+
+
+async def test_a_queued_turn_still_shows_the_hourglass() -> None:
+    agent_reaction.forget_all()
+    agent_reaction.remember("bookmark", "🔖")
+    adapter, channel, _thread, _webhook = _guild_setup()
+
+    ref = f"{CHANNEL_ID}:{ROOT_MESSAGE_ID}"
+    await adapter.mark_activity(
+        str(CHANNEL_ID), ref, agent_name="bookmark", mark="queued", on=True
+    )
+
+    assert channel.reactions == [("⏳", True)]
+    agent_reaction.forget_all()
+
+
+async def test_trying_a_reaction_puts_it_on_the_latest_message_and_off() -> None:
+    adapter, channel, _thread, _webhook = _guild_setup()
+    channel.history_messages = [_Message(channel, 950, "hello")]
+
+    await adapter.test_reaction(str(CHANNEL_ID), "🔖")
+
+    assert channel.reactions == [("🔖", True), ("🔖", False)]
+
+
+async def test_an_emoji_discord_refuses_is_reported_not_kept() -> None:
+    adapter, channel, _thread, _webhook = _guild_setup()
+    channel.history_messages = [_Message(channel, 950, "hello")]
+    channel.reaction_error = discord.HTTPException(
+        _Response(), {"code": 10014, "message": "Unknown Emoji"}
+    )  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="Unknown Emoji"):
+        await adapter.test_reaction(str(CHANNEL_ID), ":not-an-emoji:")
+
+    assert channel.reactions == []
+
+
+async def test_trying_a_reaction_needs_a_message_to_try_it_on() -> None:
+    adapter, _channel, _thread, _webhook = _guild_setup()
+
+    with pytest.raises(ValueError, match="no message"):
+        await adapter.test_reaction(str(CHANNEL_ID), "🔖")
 
 
 async def test_force_marks_again_because_the_record_may_be_empty_and_wrong() -> None:

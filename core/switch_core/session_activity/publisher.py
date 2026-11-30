@@ -53,6 +53,7 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from switch_core.agent_reaction import is_known, reaction_in, remember
 from switch_core.bridges.collaboration.adapter import (
     ActivityMarkRefused,
     ActivitySnapshot,
@@ -266,6 +267,7 @@ class AgentSessionActivityPublisher:
             # Only role mentions consult liveness; a permission check never does.
             live_connection_ids=set,
         )
+        self._agent_store = AgentStore()
         self._activity = AgentSessionActivityStore()
         self._card_posts = ApprovalRequestPostStore()
         self._turn_posts = TurnStatusPostStore()
@@ -1543,6 +1545,7 @@ class AgentSessionActivityPublisher:
             or post.reaction_message_ref is None
         ):
             return
+        await self._learn_reaction(view.row.agent_id, target.agent_name)
         if view.ended:
             if post.mark is not None and not await self._release_mark(
                 post, target.agent_name
@@ -1608,6 +1611,7 @@ class AgentSessionActivityPublisher:
         """
         if not self._adapter.supports_activity_reactions:
             return
+        await self._learn_reaction(view.row.agent_id, target.agent_name)
         held = {mark.message_id: mark for mark in stored}
         if view.ended:
             for mark in held.values():
@@ -1710,6 +1714,15 @@ class AgentSessionActivityPublisher:
         mark.marked = False
         await self._record_steered_mark(mark)
         return True
+
+    async def _learn_reaction(self, agent_id: str, agent_name: str) -> None:
+        """agent-lives fork: load the agent's own working emoji once per
+        process, so the adapter draws (and later removes) the right one."""
+        if is_known(agent_name):
+            return
+        async with tenant_session(self._sessions, self._tenant_id) as db:
+            agent = await self._agent_store.get(db, agent_id)
+        remember(agent_name, reaction_in(agent.metadata_) if agent else None)
 
     async def _record_steered_mark(self, mark: SteeredMessageMark) -> None:
         async with tenant_session(self._sessions, self._tenant_id) as db, db.begin():

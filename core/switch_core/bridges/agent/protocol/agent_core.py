@@ -35,6 +35,7 @@ from switch_core.agent_icon import (
     prepare_icon_url,
     refuse_third_party_avatar,
 )
+from switch_core.agent_reaction import carried_over as reaction_carried_over
 from switch_core.agent_room_creation import carried_over
 from switch_core.aliases import check_alias_collisions, validate_alias_format
 from switch_core.attachments import parse_attachment_group
@@ -851,9 +852,11 @@ class AgentCore:
             agent_type=agent_type,
             connector_type=connector_type,
             integration_profile=integration_profile,
-            # agent-lives fork: keep "Can create rooms", which the client
-            # re-registering knows nothing about.
-            metadata_=carried_over(existing.metadata_, metadata),
+            # agent-lives fork: keep "Can create rooms" and the agent's own
+            # reaction emoji, which the client re-registering knows nothing about.
+            metadata_=reaction_carried_over(
+                existing.metadata_, carried_over(existing.metadata_, metadata)
+            ),
             oauth_client_id=oauth_client_id,
             parent_agent_id=parent_agent_id,
             **icon_fields,

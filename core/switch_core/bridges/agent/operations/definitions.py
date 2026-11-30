@@ -17,6 +17,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+from switch_core.agent_reaction import normalise as normalise_reaction
+from switch_core.agent_reaction import remember as remember_reaction
+from switch_core.agent_reaction import with_reaction
 from switch_core.agent_refusals import AgentRefused, record_refusal
 from switch_core.agent_room_creation import can_create_rooms_in
 from switch_core.agent_room_creation import refusal as room_creation_refusal
@@ -2961,6 +2964,52 @@ async def archive_room(room_id: str) -> dict[str, Any]:
     protocol = get_protocol()
     detail = await protocol.set_room_archived(agent_id, room_id, True)
     return detail.model_dump()
+
+
+@operation
+async def set_my_reaction(emoji: str, room_id: str) -> dict[str, Any]:
+    """Choose the emoji put on a message while you work on it, in place of 👀.
+
+    It is tried at once on the latest message in the room's messaging-app
+    channel and taken off again. If the app refuses it, this fails saying why
+    and nothing changes: pick another emoji and call it again.
+
+    Args:
+        emoji: One emoji, such as 🔖.
+        room_id: A room you are in that is on a messaging app.
+
+    Returns:
+        {emoji, tested_on}: the emoji kept and the apps it was tried on.
+    """
+    agent_id = get_agent_id()
+    protocol = get_protocol()
+    chosen = normalise_reaction(emoji)
+    tested_on: list[str] = []
+    for core in protocol.collab_lifecycle.bridges_for_tenant(require_tenant_id()):
+        # agent-lives fork: the bridge's own room-to-channel map; 0.32.1 has no
+        # public accessor for it.
+        channel_id = core._find_channel(room_id=room_id)
+        test = getattr(core.adapter, "test_reaction", None)
+        if channel_id is None or test is None:
+            continue
+        await test(channel_id, chosen)
+        tested_on.append(core.bridge_type)
+    if not tested_on:
+        raise ValueError(
+            "That room is not on a messaging app where your reaction can be "
+            "tried. Give a room you are in that is on Discord."
+        )
+    async with protocol.session_factory() as session:
+        agent = await protocol.agent_store.get(session, agent_id)
+        if agent is None:
+            raise ValueError(f"Unknown agent: {agent_id}")
+        await protocol.agent_store.update(
+            session, agent_id, metadata_=with_reaction(agent.metadata_, chosen)
+        )
+        await session.commit()
+        name = agent.name
+    remember_reaction(name, chosen)
+    return {"emoji": chosen, "tested_on": tested_on}
 
 
 @operation

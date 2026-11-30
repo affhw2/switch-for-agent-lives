@@ -27,6 +27,7 @@ from discord.http import Route
 from pydantic import ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from switch_core.agent_reaction import working_reaction
 from switch_core.bridges.agent.commands import COMMANDS_BY_NAME
 from switch_core.bridges.agent.commands import Command as InRoomCommand
 from switch_core.bridges.collaboration.adapter import (
@@ -147,8 +148,9 @@ ALLOWED_MESSAGE_TYPES = frozenset(
 DISCORD_GATEWAY = "discord-gateway"
 DISCORD_GATEWAY_KEY = "app"
 
-# Put on the message an agent is working on for as long as its turn lasts.
-_REACTION: dict[ActivityMark, str] = {"working": "👀", "queued": "⏳"}
+# Put on a message while a turn waits behind another. The working mark is the
+# agent's own emoji, or 👀 (`agent_reaction.working_reaction`).
+_QUEUED_REACTION = "⏳"
 
 # Discord's error code for "Maximum number of guild roles reached" (250).
 _MAX_GUILD_ROLES_CODE = 30005
@@ -781,9 +783,11 @@ class DiscordAdapter(PlatformAdapter):
     supports_activity_reactions: ClassVar[bool] = True
     supports_queue_reaction: ClassVar[bool] = True
 
-    # Every agent posts through one bot application, so there is one 👀 between
-    # them: the first turn to want it adds it and the last to finish removes it.
-    activity_reactions_per_agent: ClassVar[bool] = False
+    # agent-lives fork: each agent may have its own working emoji, so marks are
+    # asked for per agent. Every agent still reacts as the one bot, so agents
+    # sharing an emoji share one reaction: `_mark_holders` keeps it on until the
+    # last of them lets go.
+    activity_reactions_per_agent: ClassVar[bool] = True
 
     # `find_request_card` reads a channel's history back and matches a card by
     # the handle printed on it, so an unacknowledged send can still be bound to
@@ -858,7 +862,9 @@ class DiscordAdapter(PlatformAdapter):
         # Message refs currently carrying an activity reaction. One bot serves
         # every agent here, so a mark belongs to the application rather than to
         # whichever agent asked for it.
-        self._marked: set[tuple[str, ActivityMark]] = set()
+        self._marked: set[tuple[str, str]] = set()
+        # (message ref, emoji) -> the agents whose turns hold that reaction.
+        self._mark_holders: dict[tuple[str, str], set[str]] = {}
         # Set once Discord has told us it will not host agent roles, so the
         # bridge stops asking and says so only once.
         self._agent_roles_off_reason: str | None = None
@@ -3118,9 +3124,55 @@ class DiscordAdapter(PlatformAdapter):
                 message_ref,
             )
             return
-        if not force and on == ((message_ref, mark) in self._marked):
+        emoji = _QUEUED_REACTION if mark == "queued" else working_reaction(agent_name)
+        key = (message_ref, emoji)
+        holders = self._mark_holders.setdefault(key, set())
+        if on:
+            holders.add(agent_name)
+        else:
+            holders.discard(agent_name)
+            if holders:
+                return
+            self._mark_holders.pop(key, None)
+        if not force and on == (key in self._marked):
             return
-        await self._react(message_ref, mark=mark, on=on)
+        await self._react(message_ref, emoji=emoji, mark=mark, on=on)
+
+    async def test_reaction(self, channel_id: str, emoji: str) -> None:
+        """Put `emoji` on the channel's latest message and take it off again,
+        to learn whether Discord accepts it as a reaction.
+
+        Raises ValueError naming Discord's refusal (an unknown emoji is a 400,
+        "Unknown Emoji"), so the agent that chose it can choose again.
+        """
+        client = self._require_client()
+        channel = await self._get_channel(int(channel_id))
+        latest = None
+        async for message in channel.history(limit=1):
+            latest = message
+        if latest is None:
+            raise ValueError(
+                "This room's channel has no message to try the reaction on. "
+                "Post something first, then try again."
+            )
+        try:
+            await latest.add_reaction(emoji)
+        except discord.Forbidden as error:
+            raise ValueError(
+                f"Discord would not let the bot react here ({error.text or error}); "
+                "this is the channel's permissions, not the emoji."
+            ) from error
+        except (discord.HTTPException, TypeError, ValueError) as error:
+            reason = getattr(error, "text", None) or str(error)
+            raise ValueError(
+                f"Discord refused {emoji} as a reaction: {reason}. Pick another emoji."
+            ) from error
+        try:
+            await latest.remove_reaction(emoji, client.user)
+        except discord.HTTPException:
+            logger.warning(
+                "Tried %s on %s and could not take it off again.", emoji, channel_id
+            )
 
     async def notify_working(
         self, channel_id: str, agent_name: str, thread_root_id: str | None
@@ -3174,7 +3226,9 @@ class DiscordAdapter(PlatformAdapter):
         except ValueError:
             return None
 
-    async def _react(self, message_ref: str, *, mark: ActivityMark, on: bool) -> None:
+    async def _react(
+        self, message_ref: str, *, emoji: str, mark: ActivityMark, on: bool
+    ) -> None:
         """Add or remove a mark, letting through whatever another attempt might fix.
 
         Two endings are final rather than worth retrying: the message is gone,
@@ -3192,15 +3246,15 @@ class DiscordAdapter(PlatformAdapter):
         """
         location_id, message_id = self._parse_message_ref(message_ref)
         client = self._require_client()
-        key = (message_ref, mark)
+        key = (message_ref, emoji)
         try:
             channel = await self._get_channel(int(location_id))
             message = channel.get_partial_message(int(message_id))
             if on:
-                await message.add_reaction(_REACTION[mark])
+                await message.add_reaction(emoji)
                 self._marked.add(key)
             else:
-                await message.remove_reaction(_REACTION[mark], client.user)
+                await message.remove_reaction(emoji, client.user)
                 self._marked.discard(key)
         except discord.NotFound:
             # The message (or the reaction) is gone; the end state is what was
