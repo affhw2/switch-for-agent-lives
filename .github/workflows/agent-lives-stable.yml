@@ -1,0 +1,45 @@
+name: Sync stable Switch into Agent Lives
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 12 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: agent-lives-stable
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'affhw2/switch-for-agent-lives' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Merge the latest stable Console release into agent-lives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=sandbox-quantum/switch
+          base=agent-lives
+          # Only the Console release pins a matching local server.
+          tags=$(gh api --paginate "repos/$upstream/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          tag=$(printf '%s\n' "$tags" | grep -E '^switch-console-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          sha=$(gh api "repos/$upstream/commits/$tag" --jq .sha)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          echo "Stable release [$tag](https://github.com/$upstream/releases/tag/$tag) at $sha" >> "$GITHUB_STEP_SUMMARY"
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$sha?per_page=1" --jq .ahead_by)
+          if [[ "$ahead" == 0 ]]; then
+            echo "$base already contains $tag." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$ahead" =~ ^[1-9][0-9]*$ ]]
+          # GitHub rejects conflicting merges atomically. No checkout, force push,
+          # execution of upstream code, installer publication or desktop restart.
+          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/merges" -f base="$base" -f head="$sha" -f commit_message="Merge $tag into Agent Lives" --jq .sha; then
+            echo "::error::Could not merge $tag. Inspect the conflict or repository permissions."
+            echo "[Review changes](https://github.com/$GITHUB_REPOSITORY/compare/$base...$sha) before retrying." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$sha?per_page=1" --jq .ahead_by)" = 0
+          echo "Merged $tag. Test and rebuild the fork before installing." >> "$GITHUB_STEP_SUMMARY"
