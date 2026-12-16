@@ -11,7 +11,10 @@ def _schedule(text: str) -> SimpleNamespace:
 
 
 def test_scheduled_reset_targets_the_addressed_agents() -> None:
-    assert scheduled_command(_schedule("!reset"), ["hearth-1"]) == ("reset", "@hearth-1")
+    assert scheduled_command(_schedule("!reset"), ["hearth-1"]) == (
+        "reset",
+        "@hearth-1",
+    )
 
 
 def test_scheduled_command_keeps_targets_already_named() -> None:

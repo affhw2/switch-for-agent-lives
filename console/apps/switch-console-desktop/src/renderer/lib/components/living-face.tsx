@@ -1,6 +1,6 @@
+import { BuddyFace } from '@switch-console/chat-ui/components/buddy-face';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef } from 'react';
-import { BuddyFace } from '@renderer/features/switch-buddy/buddy-face';
 import { installEyeLids } from './eye-lids';
 import { faceMotion } from './face-motion';
 import { scheduleGestures } from './rare-gestures';

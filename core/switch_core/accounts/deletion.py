@@ -53,7 +53,7 @@ a user cannot be added without saying what happens to it here.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -66,15 +66,17 @@ from switch_core.accounts.workspace_deletion import (
     delete_workspace,
 )
 from switch_core.accounts.workspace_deletion import refusal as workspace_refusal
-from switch_core.authz import ORGANIZATION_ADMIN_ROLE
+from switch_core.authz import ORGANIZATION_ADMIN_ROLE, Principal
 from switch_core.bridges.resource.service import ReferenceTypeInUseError
 from switch_core.connections.broker import ServiceError
 from switch_core.db.audit import (
     PLATFORM_OPERATOR_COMMAND,
     AuditAction,
     OrganizationAuditAction,
+    ServerAuditAction,
     record_audit_event,
     record_organization_audit_event,
+    record_server_audit_event,
 )
 from switch_core.db.base import Base
 from switch_core.db.models import (
@@ -85,6 +87,7 @@ from switch_core.db.models import (
     Client,
     CloudMachine,
     Document,
+    HostedMigration,
     Invitation,
     MachineWorkspace,
     MessagingInstall,
@@ -97,6 +100,7 @@ from switch_core.db.models import (
     ReferenceType,
     Room,
     SealedProviderLogin,
+    ServerAuditEvent,
     ServiceAppCredential,
     ServiceGrant,
     ServiceTokenIssuance,
@@ -111,6 +115,7 @@ from switch_core.db.models import (
 from switch_core.db.rls_ddl import GLOBAL_TABLES
 from switch_core.db.session_scope import organization_session, tenant_session
 from switch_core.db.stores.erasure_store import FORMER_MEMBER_NAME, ErasureStore
+from switch_core.db.stores.hosted_machine_store import lock_claims
 from switch_core.db.tenant_lookup import all_tenant_ids
 from switch_core.invitation_revocation import revoke_invitations_made_by
 from switch_core.organization_admin_notices import (
@@ -120,10 +125,15 @@ from switch_core.organization_admin_notices import (
     Person,
 )
 from switch_core.tenant_context import no_tenant, tenant_scope
+from switch_core.visibility.hosted_migration import (
+    hand_over_leftovers,
+    leftovers_of,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from switch_core.accounts.organization_purge import PurgeOutcome
     from switch_core.bridges.resource.service import ResourceService
     from switch_core.connections.broker import ServiceBroker
     from switch_core.connections.sign_in_flows import SignInFlows
@@ -150,8 +160,11 @@ Handling = Literal[
 USER_REFERENCES: dict[tuple[str, str], Handling] = {
     ("tenant_members", "user_id"): "deleted",
     ("oidc_identities", "user_id"): "deleted",
+    ("identity_sessions", "user_id"): "database cascades",
     ("api_keys", "user_id"): "deleted",
-    ("cloud_machines", "owner_id"): "refused",
+    # Torn down first (`tear_down_machines`), then deleted with the account.
+    ("cloud_machines", "owner_id"): "deleted",
+    ("hosted_migrations", "owner_id"): "database cascades",
     ("machine_workspaces", "owner_id"): "deleted",
     ("invitations", "created_by"): "handed over",
     ("tenant_join_domains", "created_by"): "handed over",
@@ -159,6 +172,7 @@ USER_REFERENCES: dict[tuple[str, str], Handling] = {
     ("skills", "created_by"): "cleared",
     ("rooms", "created_by"): "cleared",
     ("rooms", "owner_id"): "cleared",
+    ("rooms", "frozen_by"): "database clears",
     ("references", "owner_id"): "deleted",
     ("reference_types", "owner_id"): "deleted",
     ("documents", "owner_id"): "deleted",
@@ -191,11 +205,17 @@ USER_REFERENCES: dict[tuple[str, str], Handling] = {
     ("browser_handoffs", "user_id"): "database cascades",
     # A schedule speaks for its author, so it goes with them.
     ("room_schedules", "author_id"): "database cascades",
+    # Kept only to count what someone sent support, so nothing to hand over.
+    ("support_requests", "user_id"): "database cascades",
+    # The card stays answered, by a former member.
+    ("card_answers", "answered_by_user_id"): "database clears",
     ("clients", "user_id"): "cleared",
     ("organization_app_credentials", "updated_by"): "database clears",
     ("organization_service_settings", "updated_by"): "database clears",
     ("organization_trust_settings", "updated_by"): "database clears",
     ("tenants", "archived_by"): "database clears",
+    ("users", "suspended_by"): "database clears",
+    ("agents", "suspended_by"): "database clears",
     ("tenant_retention_policies", "updated_by_user_id"): "database clears",
     ("person_erasures", "requested_by_user_id"): "database clears",
     ("hidden_official_templates", "hidden_by"): "database clears",
@@ -397,9 +417,16 @@ class AgentRemoval(Protocol):
 
 
 class ChatArchive(Protocol):
-    """Archives one of the person's chats. The room service's."""
+    """Archives the person's chats in a workspace. The room service's."""
 
-    async def set_room_archived(self, room_id: str, archived: bool) -> None: ...
+    async def set_rooms_archived(
+        self,
+        tenant_id: str,
+        room_ids: Collection[str],
+        archived: bool,
+        *,
+        acting_user_id: str | None,
+    ) -> list[str]: ...
 
 
 class TenantClients(Protocol):
@@ -423,6 +450,50 @@ class ControllerRevoker(Protocol):
 class AccountDeletionRefused(Exception):
     """Deleting the account would strand something; the message says what to
     do first, in words for the person."""
+
+
+#: What a deletion or reset waiting on its cloud machines says: no ids, so a
+#: client can show it as it is. The ids are in `AccountDeletionWaiting.waiting`.
+MACHINES_WAITING = (
+    "Your cloud box and its files are still being removed. Ask again shortly to finish."
+)
+
+
+class AccountDeletionWaiting(AccountDeletionRefused):
+    """The deletion (or reset) waits on something outside Switch, its cloud
+    machines being torn down most often; nothing more was deleted, and asking
+    again finishes it. The message is a plain sentence for the person;
+    `waiting` names what's left, with ids, for logs and the operator."""
+
+    def __init__(self, message: str, waiting: list[str]) -> None:
+        super().__init__(message)
+        self.waiting = waiting
+
+
+class MachineTeardown(Protocol):
+    """The organization purge's per-account teardown
+    (`OrganizationPurge.tear_down_machines_of`), the one path that removes
+    an account's cloud machines; core wires it in."""
+
+    async def machine_refusals(self, user_id: str, tenant_ids: set[str]) -> list[str]:
+        """Why the account's machines can't be torn down now. Reads only."""
+        ...
+
+    async def tear_down_machines_of(
+        self, user_id: str, tenant_ids: set[str]
+    ) -> PurgeOutcome: ...
+
+
+@dataclass(frozen=True)
+class MachineNotice:
+    """What a confirm dialog tells the person about their cloud machines:
+    which kind they have, if any (`box`, or `vm` for a v1 machine), how many
+    are live (`boxes`: a box per workspace they use; a v1 machine counts one), and whether
+    a copy from before a move to a box is still kept."""
+
+    kind: Literal["box", "vm"] | None
+    boxes: int
+    pre_move_copy: bool
 
 
 class AccountDeletionIncomplete(Exception):
@@ -499,6 +570,8 @@ class AccountDeletion:
     # Who is e-mailed about the `org_admin` rows a deletion takes: by the
     # caller, with what `delete` returns, once it holds no connection.
     admin_notices: OrganizationAdminNotices
+    # Tears the account's cloud machines down before anything else changes.
+    machines: MachineTeardown
 
     async def with_former_workspaces(
         self, user_id: str, workspaces: list[Workspace]
@@ -521,21 +594,149 @@ class AccountDeletion:
     async def refusal(
         self, session: AsyncSession, user: User, workspaces: list[Workspace]
     ) -> str | None:
-        """Why the account cannot be deleted now, or None when it can."""
+        """Why the account cannot be deleted now, or None when it can. A
+        cloud machine is no refusal: the deletion tears it down first, unless
+        it can't be (a move to a box under way, or a box serving a workspace
+        the person isn't in)."""
         reason = await self.refusal_besides_machines(user, workspaces)
         if reason is not None:
             return reason
-        machine = await session.scalar(
-            select(CloudMachine.id).where(
-                CloudMachine.owner_id == user.id, CloudMachine.state != "deleted"
-            )
+        refusals = await self.machines.machine_refusals(
+            user.id, {workspace.id for workspace in workspaces}
         )
-        if machine is not None:
-            return (
-                "Your account has a cloud machine. Deleting an account with a "
-                "cloud machine isn't supported yet."
+        return " ".join(refusals) if refusals else None
+
+    async def machine_notice(self, user_id: str) -> MachineNotice:
+        """The cloud machine facts a confirm dialog words its warning by."""
+        async with self.session_factory() as session:
+            backends = list(
+                await session.scalars(
+                    select(CloudMachine.backend)
+                    .where(
+                        CloudMachine.owner_id == user_id,
+                        CloudMachine.state != "deleted",
+                    )
+                    .order_by(CloudMachine.created_at.desc())
+                )
             )
-        return None
+            move = await session.get(HostedMigration, user_id)
+        kind = backends[0] if backends else None
+        machine_kind: Literal["box", "vm"] | None = (
+            "box" if kind == "box" else "vm" if kind == "vm" else None
+        )
+        return MachineNotice(
+            kind=machine_kind,
+            boxes=len(backends),
+            # What the hand-over hands over, so the two can't disagree.
+            pre_move_copy=move is not None and any(leftovers_of(move).values()),
+        )
+
+    async def tear_down_machines(
+        self,
+        user: User,
+        workspaces: list[Workspace],
+        actor_id: str | None,
+        *,
+        reset: bool,
+    ) -> None:
+        """Tear the account's cloud machines down, the first thing a deletion
+        or a reset changes, through the purge's one path: each live machine
+        wanted deleted and its controllers revoked, then a wait until it's
+        gone and each box's disk confirmed removed. Raises
+        `AccountDeletionWaiting` until then, having deleted nothing else;
+        asking again finishes it. `AccountDeletionRefused` for a machine that
+        can't be torn down, before anything changes.
+
+        From the first call, `users.hosted_deleting_at` holds off any claim
+        for the account (a sign-in mid-wait reviving the box), recorded once
+        in the server's audit log with who asked. The caller clears it if
+        the account outlives the reset (`clear_deleting`)."""
+        tenant_ids = {workspace.id for workspace in workspaces}
+        refusals = await self.machines.machine_refusals(user.id, tenant_ids)
+        if refusals:
+            raise AccountDeletionRefused(" ".join(refusals))
+        await self._mark_deleting(user.id, actor_id, reset=reset)
+        outcome = await self.machines.tear_down_machines_of(user.id, tenant_ids)
+        for warning in outcome.warnings:
+            logger.warning("Deleting user %s: %s", user.id, warning)
+        if not outcome.finished:
+            logger.info(
+                "Deleting user %s waits on: %s", user.id, " ".join(outcome.waiting)
+            )
+            raise AccountDeletionWaiting(MACHINES_WAITING, list(outcome.waiting))
+        # Its machines are gone: what a finished move left outside Switch is
+        # handed to the operator, and the move's row, which holds a machine
+        # row, goes before the account's rows do.
+        with no_tenant():
+            async with self.session_factory() as session:
+                await hand_over_leftovers(session, user.id, actor_id)
+                await session.commit()
+
+    async def _mark_deleting(
+        self, user_id: str, actor_id: str | None, *, reset: bool
+    ) -> None:
+        """Set the hold on claims, always: under the claims lock every claim
+        takes, so a claim under way commits first (the teardown, reading
+        after this, finds what it made) and none after it misses the mark,
+        even for an account with no machine yet. Audited once, and only for
+        an account with a machine, so one without deletes as before."""
+        async with self.session_factory() as session:
+            await lock_claims(session)
+            marked = await session.execute(
+                update(User)
+                .where(User.id == user_id, User.hosted_deleting_at.is_(None))
+                .values(hosted_deleting_at=func.now())
+            )
+            has_machines = (
+                await session.scalar(
+                    select(CloudMachine.id)
+                    .where(CloudMachine.owner_id == user_id)
+                    .limit(1)
+                )
+            ) is not None
+            audited = (
+                await session.scalar(
+                    select(ServerAuditEvent.id)
+                    .where(
+                        ServerAuditEvent.action
+                        == ServerAuditAction.USER_MACHINES_TEARDOWN,
+                        ServerAuditEvent.target_id == user_id,
+                        # This deletion's, not an earlier reset's.
+                        ServerAuditEvent.occurred_at
+                        >= select(User.hosted_deleting_at)
+                        .where(User.id == user_id)
+                        .scalar_subquery(),
+                    )
+                    .limit(1)
+                )
+            ) is not None
+            # Once per deletion: on the ask that set the mark, or the first
+            # ask to find a machine (one a claim made meanwhile).
+            if has_machines and (marked.rowcount or not audited):  # type: ignore[attr-defined]
+                await record_server_audit_event(
+                    session,
+                    actor_user_id=actor_id,
+                    action=ServerAuditAction.USER_MACHINES_TEARDOWN,
+                    target_type="user",
+                    target_id=user_id,
+                    details={
+                        "requested_by": "self"
+                        if actor_id == user_id
+                        else ("command" if actor_id is None else "operator"),
+                        "for": "reset" if reset else "deletion",
+                        **_by_command(actor_id),
+                    },
+                )
+            await session.commit()
+
+    async def clear_deleting(self, user_id: str) -> None:
+        """Lift the hold on claims, for an account that outlives its reset,
+        or a deletion refused after its teardown."""
+        async with self.session_factory() as session:
+            await session.execute(
+                update(User).where(User.id == user_id).values(hosted_deleting_at=None)
+            )
+            await session.commit()
 
     async def refusal_besides_machines(
         self, user: User, workspaces: list[Workspace]
@@ -627,7 +828,8 @@ class AccountDeletion:
             return None
         return (
             f"You're the only organization admin of {organization.name}, which "
-            "has other users. Make one of them an organization admin first."
+            "has other users. Make one of them an organization admin, or remove "
+            "them from it, first."
         )
 
     async def delete(
@@ -662,7 +864,13 @@ class AccountDeletion:
         user_id = user.id
         target = Person(user.id, user.name, user.email)
         actor = target if actor_id == user.id else await self._person(actor_id)
-        organizations = await self._leave_organizations_as_admin(user, workspaces)
+        await self.tear_down_machines(user, workspaces, actor_id, reset=False)
+        try:
+            organizations = await self._leave_organizations_as_admin(user, workspaces)
+        except AccountDeletionRefused:
+            # Nothing of the account but its machines went: it can claim again.
+            await self.clear_deleting(user_id)
+            raise
         completed: list[Workspace] = []
         try:
             for workspace in workspaces:
@@ -716,9 +924,9 @@ class AccountDeletion:
         write that could leave an organization without an `org_admin` takes
         (`OrganizationStore.lock_admins`), so `refusal` holds against another
         admin stepping down at the same moment. Every check runs before any
-        row goes. Only Switch's rows go: a membership in a directory kept
-        outside Switch (`organization_directory.py`) is the person's beyond
-        Switch, and stays there. Returns the organizations, by id.
+        row goes. Only Switch's rows go here; the person's memberships at
+        WorkOS are removed once the account is gone
+        (`own_organizations.py`). Returns the organizations, by id.
 
         The audit log is written later, by `delete`: what it says depends on
         whether the rest of the deletion succeeds."""
@@ -931,8 +1139,10 @@ class AccountDeletion:
                 except ValueError:
                     # A sub-agent goes with its parent.
                     logger.info("Agent %s was already gone", agent_id)
-            for room_id in chat_ids:
-                await self.rooms.set_room_archived(room_id, True)
+            if chat_ids:
+                await self.rooms.set_rooms_archived(
+                    tenant_id, chat_ids, True, acting_user_id=None
+                )
 
         if controller_ids:
             await self._revoke_controllers(tenant_id, user_id, controller_ids)
@@ -1086,7 +1296,9 @@ class AccountDeletion:
             members = await self.users.list_tenant_members(session)
             if members:
                 return
-            reason = await workspace_refusal(session, tenant_id, user_id)
+            reason = await workspace_refusal(
+                session, tenant_id, user_id, members_block_deletion=True
+            )
             if reason is not None:
                 logger.info(
                     "Workspace %s is left empty, not deleted, with user %s: %s",
@@ -1097,7 +1309,7 @@ class AccountDeletion:
                 return
             try:
                 key_hashes = await delete_workspace(
-                    session, tenant_id, user_id, actor_id
+                    session, tenant_id, user_id, actor_id, members_block_deletion=True
                 )
             except WorkspaceDeletionRefused as refused:
                 # Something arrived since the check above.
@@ -1182,19 +1394,25 @@ class AccountDeletion:
             select(Package.id).where(Package.owner_id == user_id)
         ):
             await self.resources.delete_package(
-                session, package_id, user_id=user_id, is_admin=False
+                session,
+                package_id,
+                principal=Principal(user_id, is_admin=False, is_operator=False),
             )
         for document_id in await session.scalars(
             select(Document.id).where(Document.owner_id == user_id)
         ):
             await self.resources.delete_document(
-                session, document_id, user_id=user_id, is_admin=False
+                session,
+                document_id,
+                principal=Principal(user_id, is_admin=False, is_operator=False),
             )
         for reference_id in await session.scalars(
             select(Reference.id).where(Reference.owner_id == user_id)
         ):
             await self.resources.delete_reference(
-                session, reference_id, user_id=user_id, is_admin=False
+                session,
+                reference_id,
+                principal=Principal(user_id, is_admin=False, is_operator=False),
             )
         for slug in list(
             await session.scalars(
@@ -1203,7 +1421,9 @@ class AccountDeletion:
         ):
             try:
                 await self.resources.delete_reference_type(
-                    session, slug, user_id=user_id, is_admin=False
+                    session,
+                    slug,
+                    principal=Principal(user_id, is_admin=False, is_operator=False),
                 )
             except ReferenceTypeInUseError:
                 # Other people's references are of this type: it passes to one
@@ -1259,9 +1479,6 @@ class AccountDeletion:
         await session.execute(
             delete(ServiceGrant).where(ServiceGrant.created_by == user_id)
         )
-        await session.execute(
-            delete(MachineWorkspace).where(MachineWorkspace.owner_id == user_id)
-        )
 
     async def _delete_controllers(
         self, session: AsyncSession, user_id: str, controller_ids: list[str]
@@ -1281,6 +1498,10 @@ class AccountDeletion:
                     AgentControllerEnrollmentCode.controller_id.in_(controller_ids),
                 )
             )
+        )
+        # After the codes: a code minted for one of these names it.
+        await session.execute(
+            delete(MachineWorkspace).where(MachineWorkspace.owner_id == user_id)
         )
         await session.execute(
             delete(SealedProviderLogin).where(

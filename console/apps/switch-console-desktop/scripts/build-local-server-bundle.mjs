@@ -84,6 +84,26 @@ const buildsOpenssl = platform === 'darwin-x64';
 // Electron's own minimum: Console runs on nothing older.
 const MACOS_DEPLOYMENT_TARGET = '12.0';
 
+// Package the fork's tracked Python code, with the official release's
+// dependencies and gateway. Refresh it on cache hits as well as new builds.
+async function includeAgentLivesCore(bundleRoot) {
+  const core = path.resolve('../../../core');
+  const target = path.join(bundleRoot, 'switch', 'src', 'core');
+  const project = await readFile(path.join(core, 'pyproject.toml'), 'utf8');
+  if (project.match(/^version = "([^"]+)"/m)?.[1] !== switchVersion)
+    throw new Error('The fork core version must match the pinned server before packaging.');
+  const paths = execFileSync('git', ['ls-files', '-z', '--', 'switch_core'], {
+    cwd: core,
+    encoding: 'utf8',
+  }).split('\0').filter((name) => name.endsWith('.py'));
+  if (!paths.includes('switch_core/agent_room_creation.py'))
+    throw new Error('Missing Agent Lives core source');
+  for (const name of paths) {
+    await mkdir(path.dirname(path.join(target, name)), { recursive: true });
+    await copyFile(path.join(core, name), path.join(target, name));
+  }
+}
+
 const wanted = {
   bundle: pins.BUNDLE_FORMAT,
   platform,
@@ -101,6 +121,7 @@ const wanted = {
 try {
   const existing = JSON.parse(await readFile(path.join(OUT, 'manifest.json'), 'utf8'));
   if (Object.entries(wanted).every(([key, value]) => existing[key] === value)) {
+    await includeAgentLivesCore(OUT);
     console.log(`local-server bundle: up to date for switch-core ${switchVersion} (${platform})`);
     process.exit(0);
   }
@@ -474,6 +495,7 @@ function loadPaths(file) {
   return { libraries, rpaths };
 }
 
+await includeAgentLivesCore(stage);
 const manifest = { ...wanted, builtAt: new Date().toISOString() };
 await writeFile(path.join(stage, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 

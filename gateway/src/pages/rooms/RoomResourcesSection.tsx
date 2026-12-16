@@ -1,5 +1,4 @@
-import AddIcon from "@mui/icons-material/Add";
-import DeleteOutline from "@mui/icons-material/DeleteOutline";
+import { Plus, Trash2 } from "lucide-react";
 import {
   Alert,
   Button,
@@ -32,12 +31,14 @@ import {
   useRoomPackages,
   useRoomReferences,
 } from "../../data/hooks";
+import { REQUESTS_AT_ONCE, allAtMost } from "../../data/inBatches";
 import { LockedMark, OpensMark } from "../../components/RowAccess";
 
 interface Props {
   roomId: string;
-  // Attaching is for anyone in the room; unlinking for its owner or an
-  // admin, or a resource's own owner while they are in the room.
+  // Attaching is for anyone in the room; unlinking for the room's owner, a
+  // room admin or the operator, or a resource's own owner while they are in
+  // the room.
   canAttach: boolean;
   canUnlink: boolean;
   inRoom: boolean;
@@ -183,7 +184,7 @@ function RoomReferences({
     setBusy(true);
     setError(null);
     try {
-      await Promise.all(ids.map((id) => attachReferenceToRoom(roomId, id)));
+      await allAtMost(ids, (id) => attachReferenceToRoom(roomId, id), REQUESTS_AT_ONCE);
       refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to attach");
@@ -310,7 +311,7 @@ function RoomDocuments({
     setBusy(true);
     setError(null);
     try {
-      await Promise.all(ids.map((id) => attachDocumentToRoom(roomId, id)));
+      await allAtMost(ids, (id) => attachDocumentToRoom(roomId, id), REQUESTS_AT_ONCE);
       refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to attach");
@@ -437,7 +438,7 @@ function RoomDocuments({
                       disabled={busy}
                       aria-label={`Delete ${doc.name || doc.description}`}
                     >
-                      <DeleteOutline fontSize="small" />
+                      <Trash2 size={18} />
                     </IconButton>
                   )}
                 </Stack>
@@ -509,7 +510,7 @@ function RoomPackages({
     setBusy(true);
     setError(null);
     try {
-      await Promise.all(ids.map((id) => attachPackageToRoom(roomId, id)));
+      await allAtMost(ids, (id) => attachPackageToRoom(roomId, id), REQUESTS_AT_ONCE);
       refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to attach");
@@ -623,7 +624,7 @@ function AttachControl({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<AddIcon />}
+        startIcon={<Plus size="1em" />}
         onClick={() => setOpen(true)}
         sx={{ alignSelf: "flex-start" }}
       >

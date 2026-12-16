@@ -378,6 +378,17 @@ def test_an_agent_name_goes_out_as_its_role_pill() -> None:
     assert adapter.translate_outbound("ask @flint-tracker") == "ask <@&1001>"
 
 
+def test_inline_code_agent_mention_stays_literal() -> None:
+    guild = _FakeGuild()
+    adapter = _adapter(guild)
+    _run(adapter.create_agent_identity(_agent("flint-tracker", "Tracks flint")))
+
+    assert (
+        adapter.translate_outbound("ask @flint-tracker, e.g. `@flint-tracker status`")
+        == "ask <@&1001>, e.g. `@flint-tracker status`"
+    )
+
+
 def test_a_name_that_is_not_an_agents_is_not_turned_into_a_ping() -> None:
     """Only roles this bridge minted or adopted for an agent become pills.
 
@@ -424,10 +435,17 @@ def test_two_calls_at_once_make_one_role_agent_lives_fork() -> None:
     assert [r.name for r in guild.roles] == ["hearth-1"]
 
 
-def test_empty_duplicate_roles_are_deleted_keeping_the_oldest_agent_lives_fork() -> None:
+def test_empty_duplicate_roles_are_deleted_keeping_the_oldest_agent_lives_fork() -> (
+    None
+):
     worn = _FakeRole(7, "hearth-1", members=[object()])
     guild = _FakeGuild(
-        [_FakeRole(9, "hearth-1"), _FakeRole(5, "hearth-1"), worn, _FakeRole(3, "other")]
+        [
+            _FakeRole(9, "hearth-1"),
+            _FakeRole(5, "hearth-1"),
+            worn,
+            _FakeRole(3, "other"),
+        ]
     )
     adapter = _adapter(guild)
 

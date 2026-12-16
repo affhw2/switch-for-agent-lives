@@ -137,6 +137,11 @@ class UpdateService implements IInitializable, IDisposable {
       return;
     }
 
+    // Agent Lives ships from its merged branch. A stock installer loses local features.
+    if (import.meta.env.PROD && !import.meta.env.VITEST) {
+      log.info('Agent Lives uses fork builds. Stock binary updates are disabled.');
+      return;
+    }
     this.setupAutoUpdater();
     this.setupEventListeners();
     this.active = true;

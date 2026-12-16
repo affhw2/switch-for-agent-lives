@@ -1,6 +1,7 @@
+import { Button } from '@switch-console/chat-ui/primitives/button';
 import { useEffect, useState } from 'react';
 import { rpc } from '@renderer/lib/ipc';
-import { Button } from '@renderer/lib/ui/button';
+import { cn } from '@renderer/utils/utils';
 
 interface LocalDirectorySelectorProps {
   title: string;

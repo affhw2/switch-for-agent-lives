@@ -54,7 +54,9 @@ async def _stored(env: dict) -> str | None:
 async def test_an_accepted_emoji_is_kept(env: dict) -> None:
     agent_reaction.forget_all()
     adapter = _wire(env, refuse=set())
-    with call_context(CallContext(agent_id=env["agent_id"], session_key=None, session=None)):
+    with call_context(
+        CallContext(agent_id=env["agent_id"], session_key=None, session=None)
+    ):
         result = await ops.set_my_reaction(emoji=" 🔖 ", room_id=ROOM_ID)
 
     assert result == {"emoji": "🔖", "tested_on": ["discord"]}
@@ -67,7 +69,9 @@ async def test_an_accepted_emoji_is_kept(env: dict) -> None:
 async def test_a_refused_emoji_is_reported_and_not_kept(env: dict) -> None:
     agent_reaction.forget_all()
     _wire(env, refuse={"🦄"})
-    with call_context(CallContext(agent_id=env["agent_id"], session_key=None, session=None)):
+    with call_context(
+        CallContext(agent_id=env["agent_id"], session_key=None, session=None)
+    ):
         with pytest.raises(ValueError, match="Unknown Emoji"):
             await ops.set_my_reaction(emoji="🦄", room_id=ROOM_ID)
 
@@ -77,7 +81,9 @@ async def test_a_refused_emoji_is_reported_and_not_kept(env: dict) -> None:
 
 async def test_a_room_off_the_messaging_app_is_refused(env: dict) -> None:
     adapter = _wire(env, refuse=set())
-    with call_context(CallContext(agent_id=env["agent_id"], session_key=None, session=None)):
+    with call_context(
+        CallContext(agent_id=env["agent_id"], session_key=None, session=None)
+    ):
         with pytest.raises(ValueError, match="not on a messaging app"):
             await ops.set_my_reaction(emoji="🔖", room_id="elsewhere")
 

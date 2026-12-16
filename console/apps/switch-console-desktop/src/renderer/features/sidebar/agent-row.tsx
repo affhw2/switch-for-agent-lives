@@ -1,3 +1,9 @@
+import { SidebarMenuAction, SidebarMenuRow } from '@switch-console/chat-ui/primitives/sidebar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@switch-console/chat-ui/primitives/tooltip';
 import { Bot } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import type { CSSProperties, ReactNode } from 'react';
@@ -5,11 +11,9 @@ import { AgentDragHandle } from '@renderer/features/switch-rooms/agent-drag';
 import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { AgentIcon } from '@renderer/lib/components/agent-icon';
 import { sidebarStore } from '@renderer/lib/stores/app-state';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/lib/ui/tooltip';
 import { cn } from '@renderer/utils/utils';
 import type { AgentProviderId } from '@shared/core/providers/agent-provider-registry';
 import { AgentStatusSlot } from './agent-status-slot';
-import { SidebarMenuAction, SidebarMenuRow } from './sidebar-primitives';
 import { depthIndent } from './sidebar-store';
 
 /**
@@ -36,7 +40,8 @@ export const SidebarAgentRow = observer(function SidebarAgentRow({
   showProviderMark = true,
   title,
 }: {
-  agentId: string;
+  /** The agent's id on its Switch server, or null when it has none there. */
+  agentId: string | null;
   membershipId?: string | null;
   label: string;
   iconUrl: string | null;

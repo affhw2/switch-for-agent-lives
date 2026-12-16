@@ -29,6 +29,7 @@ Export emits resolved rooms and never emits ``params:``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+import regex
 import yaml
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
@@ -53,8 +55,9 @@ from switch_core.room_invites import (
     require_user_may_add_to_new_room,
 )
 from switch_core.room_policy import visible_from_outside
-from switch_core.room_service import RoleSpec, RoomCreateConfig
+from switch_core.room_service import ROOM_AGENTS_MAX, RoleSpec, RoomCreateConfig
 from switch_core.telemetry import TelemetryService, emit_after_commit
+from switch_core.template_yaml import load_template_yaml
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -70,6 +73,7 @@ if TYPE_CHECKING:
     from switch_core.db.stores.room_group_store import RoomGroupStore
     from switch_core.db.stores.room_role_store import RoomRoleStore
     from switch_core.db.stores.room_store import RoomStore
+    from switch_core.room_schedules import ScheduleLimits
     from switch_core.room_service import RoomService
 
 logger = logging.getLogger(__name__)
@@ -80,6 +84,16 @@ logger = logging.getLogger(__name__)
 KICKOFF_JOIN_TIMEOUT = 30.0
 
 PLACEHOLDER_RE = re.compile(r"\{(\$?[A-Za-z_][A-Za-z0-9_]*)\}")
+
+# A string param's `pattern` is written by the template's author, who can also
+# supply the value matched against it, and a backtracking regular expression
+# can take exponential time. Every match is cut off: a value that cannot be
+# checked in time is refused, never let through. A value matched is bounded
+# when it is given; the pattern's own length only when a template is saved
+# (`template_lint`), so one stored before the bound still loads.
+PARAM_PATTERN_MAX_LENGTH = 500
+PARAM_PATTERN_VALUE_MAX_LENGTH = 10_000
+PARAM_PATTERN_TIMEOUT_SECONDS = 0.1
 
 # Param types whose value names something the server already has. They
 # interpolate as plain strings; the difference is that the server checks the
@@ -209,8 +223,8 @@ class ParamSpec(BaseModel):
             if self.type != "string":
                 raise ValueError("'pattern' applies to params of type string")
             try:
-                re.compile(self.pattern)
-            except re.error as e:
+                regex.compile(self.pattern, flags=regex.VERSION0)
+            except regex.error as e:
                 raise ValueError(
                     f"'pattern' is not a valid regular expression: {e}"
                 ) from e
@@ -221,15 +235,38 @@ class ParamSpec(BaseModel):
         return self
 
 
+def _check_pattern(pattern: str, value: str, name: str) -> None:
+    """Raise unless `value` wholly matches `pattern`, checked in bounded time."""
+    if len(value) > PARAM_PATTERN_VALUE_MAX_LENGTH:
+        raise ValueError(
+            f"param {name!r}: the value is {len(value)} characters long; at most "
+            f"{PARAM_PATTERN_VALUE_MAX_LENGTH} can be checked against its pattern"
+        )
+    try:
+        matched = regex.fullmatch(
+            pattern,
+            value,
+            flags=regex.VERSION0,
+            timeout=PARAM_PATTERN_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as e:
+        raise ValueError(
+            f"param {name!r}: checking the value against the pattern {pattern!r} "
+            "took too long; the template's pattern needs simplifying"
+        ) from e
+    if matched is None:
+        raise ValueError(
+            f"param {name!r}: {value!r} does not match the pattern {pattern!r}"
+        )
+
+
 def coerce_param(value: Any, spec: ParamSpec, name: str) -> str | int | float | bool:
     """Coerce a raw input value to the declared type."""
     t = spec.type
     if t == "string":
         s = str(value)
-        if spec.pattern is not None and re.fullmatch(spec.pattern, s) is None:
-            raise ValueError(
-                f"param {name!r}: {s!r} does not match the pattern {spec.pattern!r}"
-            )
+        if spec.pattern is not None:
+            _check_pattern(spec.pattern, s, name)
         return s
     if t in ENTITY_PARAM_TYPES or t in CONSOLE_PARAM_TYPES:
         return str(value)
@@ -459,6 +496,13 @@ class DocSpec(BaseModel):
     content: str
 
 
+# The most rooms a group document creates, and agents and people a room
+# document names. Each is created or added on its own, with platform calls, by
+# the request that asked.
+GROUP_ROOMS_MAX = 50
+ROOM_USERS_MAX = 200
+
+
 class ScheduleSpec(BaseModel):
     """agent-lives fork: a schedule the room is created with, as Console's
     Schedules section sets one up: the agents it addresses (by name, each in
@@ -491,8 +535,8 @@ class RoomSpec(BaseModel):
     # Accepted from older templates and ignored: a room has no write
     # visibility of its own.
     write_visibility: str | None = None
-    agents: list[str] = []
-    users: list[str] = []
+    agents: list[str] = Field(default=[], max_length=ROOM_AGENTS_MAX)
+    users: list[str] = Field(default=[], max_length=ROOM_USERS_MAX)
     roles: list[RoleSpec] = []
     references: list[ExternalReferenceEntry] = []
     packages: list[PackageEntry] = []
@@ -533,7 +577,7 @@ class GroupMeta(BaseModel):
 
 class GroupSpec(BaseModel):
     group: GroupMeta
-    rooms: list[RoomSpec]
+    rooms: list[RoomSpec] = Field(max_length=GROUP_ROOMS_MAX)
     links: list[GroupLinkSpec] = []
 
 
@@ -549,7 +593,7 @@ class GroupTemplateDocument(BaseModel):
     """Top-level shape of a group template file."""
 
     group: GroupMeta
-    rooms: list[RoomSpec]
+    rooms: list[RoomSpec] = Field(max_length=GROUP_ROOMS_MAX)
     links: list[GroupLinkSpec] = []
     params: dict[str, ParamSpec] | None = None
 
@@ -665,8 +709,10 @@ class RoomYamlService:
         console_rooms: ConsoleRooms | None,
         client_lifecycle: ClientLifecycleService | None = None,
         telemetry: TelemetryService | None,
+        schedule_limits: ScheduleLimits | None = None,
     ) -> None:
         self._rooms = room_service
+        self._schedule_limits = schedule_limits
         self._telemetry = telemetry
         self._resources = resource_service
         self._room_store = room_store
@@ -718,7 +764,7 @@ class RoomYamlService:
         intentional (the template author owns the namespace).
         """
         try:
-            data = yaml.safe_load(text)
+            data = load_template_yaml(text)
         except yaml.YAMLError as e:
             raise ValueError(f"Invalid YAML: {e}") from e
         if not isinstance(data, dict):
@@ -800,6 +846,18 @@ class RoomYamlService:
             spec=spec, kickoff=kickoff, params=declared, values=resolved
         )
 
+    async def read_template(
+        self,
+        text: str,
+        *,
+        inputs: dict[str, Any] | None,
+        builtins: dict[str, str],
+    ) -> ParsedTemplate:
+        """``parse_template`` on a worker thread, for a request handler: a
+        template of the largest size allowed still takes long enough to read
+        that it must not hold up the event loop."""
+        return await asyncio.to_thread(self.parse_template, text, inputs, builtins)
+
     @staticmethod
     def _group_spec(body: dict[str, Any]) -> GroupSpec:
         """Validate an interpolated group document: the meta, every room, and
@@ -813,6 +871,11 @@ class RoomYamlService:
         raw_rooms = body["rooms"]
         if not isinstance(raw_rooms, list) or not raw_rooms:
             raise ValueError("'rooms:' must be a non-empty list")
+        if len(raw_rooms) > GROUP_ROOMS_MAX:
+            raise ValueError(
+                f"A group creates at most {GROUP_ROOMS_MAX} rooms; this one "
+                f"lists {len(raw_rooms)}"
+            )
         rooms: list[RoomSpec] = []
         for i, entry in enumerate(raw_rooms):
             try:
@@ -948,7 +1011,7 @@ class RoomYamlService:
         error. Chains of the Console's types are the Console's to resolve.
         """
         try:
-            data = yaml.safe_load(text)
+            data = await asyncio.to_thread(load_template_yaml, text)
             # A version 2 param's `if:` is the template engine's, not the spec's.
             declared = {
                 name: ParamSpec.model_validate(
@@ -1091,7 +1154,7 @@ class RoomYamlService:
         fails loudly later when it matters. A template naming no bridge lands
         on the default one, same as provisioning."""
         try:
-            data = yaml.safe_load(text)
+            data = await asyncio.to_thread(load_template_yaml, text)
         except yaml.YAMLError:
             return None
         if not isinstance(data, dict):
@@ -1134,6 +1197,7 @@ class RoomYamlService:
         *,
         user_id: str,
         is_admin: bool,
+        is_operator: bool,
         kickoff: str | None = None,
         creator_name: str | None = None,
         group_id: str | None = None,
@@ -1159,7 +1223,12 @@ class RoomYamlService:
         called; the invite rule is asked here, of every caller
         (``_require_invitable``). ``template_name`` is what the room's run is
         listed under.
+
+        ``is_admin`` and ``is_operator`` are the person's standing: filing the
+        room in a group takes an admin, and attaching someone else's private
+        reference or package takes the operator, as it does by hand.
         """
+        acting = Principal(user_id, is_admin=is_admin, is_operator=is_operator)
         console = is_console_room(spec.bridge)
         owner: User | None = None
         if console:
@@ -1192,10 +1261,10 @@ class RoomYamlService:
         )
 
         attached_ref_ids, inline_refs = await self._resolve_references(
-            spec.references, user_id=user_id, is_admin=is_admin
+            spec.references, acting=acting
         )
         attached_package_ids = await self._resolve_packages(
-            spec.packages, user_id=user_id, is_admin=is_admin
+            spec.packages, acting=acting
         )
 
         config = RoomCreateConfig(
@@ -1220,6 +1289,7 @@ class RoomYamlService:
             owner_id=user_id,
             acting_user_id=user_id,
             acting_is_admin=is_admin,
+            acting_is_operator=is_operator,
             read_visibility=spec.read_visibility,
             roles=spec.roles or None,
             reference_ids=attached_ref_ids or None,
@@ -1231,6 +1301,8 @@ class RoomYamlService:
         if console:
             assert owner is not None and self._console_rooms is not None
             await self._add_console_owner(result.room, owner, self._console_rooms)
+        if origin is not None:
+            await self._rooms.tell_made_by_agent(result.room, origin.agent_id)
         if on_room_made is not None:
             await on_room_made(result.room.name, room_id)
         failures: list[dict[str, Any]] = list(result.failed_attachments)
@@ -1238,8 +1310,7 @@ class RoomYamlService:
         created_ref_ids = await self._create_inline_references(
             room_id,
             inline_refs,
-            user_id=user_id,
-            is_admin=is_admin,
+            acting=acting,
             created_by_kind="agent" if origin is not None else "system",
             failures=failures,
         )
@@ -1319,6 +1390,7 @@ class RoomYamlService:
         *,
         user_id: str,
         is_admin: bool,
+        is_operator: bool,
         creator_name: str | None = None,
         origin: AgentOrigin | None = None,
         template_name: str | None = None,
@@ -1367,6 +1439,7 @@ class RoomYamlService:
                     room_spec,
                     user_id=user_id,
                     is_admin=is_admin,
+                    is_operator=is_operator,
                     kickoff=room_spec.kickoff,
                     creator_name=creator_name,
                     origin=origin,
@@ -1541,7 +1614,7 @@ class RoomYamlService:
         return matches[0].id
 
     async def _resolve_references(
-        self, entries: list[ExternalReferenceEntry], *, user_id: str, is_admin: bool
+        self, entries: list[ExternalReferenceEntry], *, acting: Principal
     ) -> tuple[list[str], list[InlineExternalReference]]:
         """Resolve attach-existing references up front (fail loud on missing /
         ambiguous / no-access) and check every inline entry's type resolves for
@@ -1549,7 +1622,8 @@ class RoomYamlService:
         attached_ids: list[str] = []
         inline: list[InlineExternalReference] = []
         async with self._session_factory() as session:
-            visible = await self._resources.list_references_for_user(session, user_id)
+            assert acting.id is not None
+            visible = await self._resources.list_references_for_user(session, acting.id)
             by_name: dict[str, list[str]] = {}
             for ref in visible:
                 by_name.setdefault(ref.name, []).append(ref.id)
@@ -1557,7 +1631,7 @@ class RoomYamlService:
                 if isinstance(entry, ExistingReferenceById):
                     # Raises if missing or the user cannot read it.
                     await self._resources.get_reference_for_user(
-                        session, entry.id, user_id, is_admin=is_admin
+                        session, entry.id, acting
                     )
                     attached_ids.append(entry.id)
                 elif isinstance(entry, ExistingReferenceByName):
@@ -1577,20 +1651,21 @@ class RoomYamlService:
                     # read it — here, before create_room, so provisioning
                     # aborts with nothing created.
                     await self._resources.resolve_type_for_principal(
-                        session, entry.type, user_id=user_id, is_admin=is_admin
+                        session, entry.type, acting
                     )
                     inline.append(entry)
         return attached_ids, inline
 
     async def _resolve_packages(
-        self, entries: list[PackageEntry], *, user_id: str, is_admin: bool
+        self, entries: list[PackageEntry], *, acting: Principal
     ) -> list[str]:
         """Resolve the packages to attach up front, failing loud on a missing,
         ambiguous or unreadable one, so the room is not created without it.
         Attaching needs read access, as it does by hand."""
         attached_ids: list[str] = []
         async with self._session_factory() as session:
-            visible = await self._resources.list_packages_for_user(session, user_id)
+            assert acting.id is not None
+            visible = await self._resources.list_packages_for_user(session, acting.id)
             by_name: dict[str, list[str]] = {}
             for pkg in visible:
                 by_name.setdefault(pkg.name, []).append(pkg.id)
@@ -1598,7 +1673,7 @@ class RoomYamlService:
                 if isinstance(entry, ExistingPackageById):
                     try:
                         await self._resources.get_package_for_user(
-                            session, entry.id, user_id, is_admin=is_admin
+                            session, entry.id, acting
                         )
                     except PermissionError as e:
                         raise PermissionError(
@@ -1625,8 +1700,7 @@ class RoomYamlService:
         room_id: str,
         entries: list[InlineExternalReference],
         *,
-        user_id: str,
-        is_admin: bool,
+        acting: Principal,
         created_by_kind: Literal["agent", "system"],
         failures: list[dict[str, Any]],
     ) -> list[str]:
@@ -1640,8 +1714,7 @@ class RoomYamlService:
                 try:
                     ref = await self._resources.create_reference(
                         session,
-                        owner_id=user_id,
-                        is_admin=is_admin,
+                        owner=acting,
                         read_visibility=entry.read_visibility,
                         write_visibility=entry.write_visibility,
                         type=entry.type,
@@ -1652,7 +1725,7 @@ class RoomYamlService:
                         created_by_kind=created_by_kind,
                     )
                     await self._resources.attach_reference_to_room(
-                        session, room_id, ref.id, user_id=user_id, is_admin=is_admin
+                        session, room_id, ref.id, principal=acting
                     )
                     created.append(ref.id)
                 except Exception as e:
@@ -1717,6 +1790,12 @@ class RoomYamlService:
 
         if not schedules:
             return []
+        from switch_core.config import SwitchConfig
+        from switch_core.room_schedules import ScheduleLimits
+
+        limits = self._schedule_limits or ScheduleLimits.from_config(
+            SwitchConfig.model_construct()
+        )
         created: list[str] = []
         store = RoomScheduleStore()
         async with self._session_factory() as session:
@@ -1745,6 +1824,8 @@ class RoomYamlService:
                         self._room_store,
                         room_id,
                         agent_ids=agent_ids,
+                        limits=limits,
+                        adding=True,
                         cron=schedule.cron,
                         run_at=schedule.run_at,
                         timezone=schedule.timezone,
@@ -1810,7 +1891,7 @@ class RoomYamlService:
             return
 
         late = await self._wait_for_kickoff_audience(
-            room.transport_room_id, admin, agent_names
+            room.tenant_id, room.transport_room_id, admin, agent_names
         )
         if late:
             fail("did not join the room in time to see the kickoff: " + ", ".join(late))
@@ -1847,6 +1928,7 @@ class RoomYamlService:
 
     async def _wait_for_kickoff_audience(
         self,
+        tenant_id: str,
         transport_room_id: str,
         admin: SystemActor,
         agent_names: list[str],
@@ -1866,7 +1948,7 @@ class RoomYamlService:
         async with self._session_factory() as session:
             agents = await self._agent_store.get_by_names(session, agent_names)
         for agent in agents:
-            client = self._client_lifecycle.get_by_agent_id(agent.id)
+            client = self._client_lifecycle.get_tenant_agent(agent.id, tenant_id)
             if client is None:
                 continue
             try:

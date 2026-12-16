@@ -120,13 +120,17 @@ class TestResetSeveralTargets:
     async def test_a_role_anywhere_in_the_list_addresses_its_holder(self) -> None:
         client = _addr_client("bob", held_role="manager")
         assert (
-            await commands._addressed_by_required_mentions(client, "@alice @manager", "r")
+            await commands._addressed_by_required_mentions(
+                client, "@alice @manager", "r"
+            )
             is True
         )
 
     async def test_bare_reset_still_addresses_no_one(self) -> None:
         assert (
-            await commands._addressed_by_required_mentions(_addr_client("alice"), "", "r")
+            await commands._addressed_by_required_mentions(
+                _addr_client("alice"), "", "r"
+            )
             is False
         )
 

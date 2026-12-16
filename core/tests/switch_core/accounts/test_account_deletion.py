@@ -11,6 +11,7 @@ to do.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,6 +26,10 @@ from switch_core.accounts.deletion import (
     AccountDeletionIncomplete,
     Workspace,
 )
+from switch_core.accounts.organization_purge import OrganizationPurge
+from switch_core.accounts.own_organizations import OutsideSwitch
+from switch_core.accounts.workos_offboarding import WorkOSOffboarding
+from switch_core.bridges.collaboration.install import MessagingInstallerRegistry
 from switch_core.bridges.resource.service import ResourceService
 from switch_core.db.audit import OrganizationAuditAction
 from switch_core.db.models import (
@@ -35,7 +40,6 @@ from switch_core.db.models import (
     AuditEvent,
     Client,
     ClientRoom,
-    CloudMachine,
     Invitation,
     Message,
     MessagingInstall,
@@ -69,6 +73,7 @@ from switch_core.db.stores.user_store import UserStore
 from switch_core.gateway.invite_mail import AdminChangeEmail, InviteEmail, InviteMailer
 from switch_core.organization_admin_notices import OrganizationAdminNotices
 from switch_core.tenant_context import current_tenant_id
+from tests.conftest import TEST_KEYRING
 
 ADMIN_EMAIL = "admin@switch.local"
 
@@ -122,9 +127,17 @@ class _Rooms:
     def __init__(self) -> None:
         self.archived: list[str] = []
 
-    async def set_room_archived(self, room_id: str, archived: bool) -> None:
+    async def set_rooms_archived(
+        self,
+        tenant_id: str,
+        room_ids: Collection[str],
+        archived: bool,
+        *,
+        acting_user_id: str | None,
+    ) -> list[str]:
         assert archived
-        self.archived.append(room_id)
+        self.archived.extend(room_ids)
+        return list(room_ids)
 
 
 class _Clients:
@@ -152,6 +165,27 @@ class _RecordingMailer:
 
     async def send_admin_change(self, email: AdminChangeEmail) -> None:
         self.sent.append(email)
+
+
+class NoTrust:
+    """Switch Trust for organizations that connected no policy."""
+
+    async def session_eraser(self, organization_id: str) -> None:
+        return None
+
+
+def outside_switch(
+    session_factory: async_sessionmaker[AsyncSession],
+    workos: WorkOSOffboarding | None = None,
+    sign_in_issuer: str | None = None,
+) -> OutsideSwitch:
+    """What a deletion reaches outside Switch with: by default, nothing."""
+    return OutsideSwitch(
+        session_factory=session_factory,
+        trust=NoTrust(),
+        workos=workos,
+        sign_in_issuer=sign_in_issuer,
+    )
 
 
 def _deletion(
@@ -185,8 +219,23 @@ def _deletion(
         admin_notices=OrganizationAdminNotices(
             session_factory, mailer, "https://dashboard.example.test"
         ),
+        machines=OrganizationPurge(
+            session_factory=session_factory,
+            broker=_Broker(),  # type: ignore[arg-type]
+            installers=MessagingInstallerRegistry(),
+            keyring=TEST_KEYRING,
+            signals=_NoSignals(),  # type: ignore[arg-type]
+            controller_removed=lambda _controller_id: None,
+            admin_email=ADMIN_EMAIL,
+            sign_in_issuer=None,
+        ),
     )
     return deletion, protocol, rooms
+
+
+class _NoSignals:
+    def publish(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
 
 
 async def _user(session: AsyncSession, name: str, role: str = "user") -> User:
@@ -468,6 +517,8 @@ async def test_an_org_admin_deleted_is_recorded_as_removed_and_their_admins_told
     }
     assert sorted(email.to for email in mailer.sent) == sorted(
         ["leaving-admin@example.test", staying_email]
+        if by_operator
+        else [staying_email]
     )
     expected = (
         "operator (operator@example.test) deleted the Switch account of "
@@ -827,7 +878,7 @@ async def test_a_workspace_that_gains_something_meanwhile_stays_and_the_account_
         )
         await session.commit()
 
-    async def found_empty(*_args: Any) -> None:
+    async def found_empty(*_args: Any, members_block_deletion: bool) -> None:
         return None
 
     monkeypatch.setattr(deletion_module, "workspace_refusal", found_empty)
@@ -879,26 +930,6 @@ async def test_a_workspace_left_with_a_room_stays_empty(
         assert await session.get(Tenant, solo) is not None
     async with tenant_session(session_factory, solo) as session:
         assert await session.scalar(select(TenantMember.user_id)) is None
-
-
-@pytest.mark.parametrize("state", ["ready", "stopped"])
-async def test_an_account_with_a_cloud_machine_is_refused(
-    session_factory: async_sessionmaker[AsyncSession], state: str
-) -> None:
-    deletion, _, _ = _deletion(session_factory)
-    async with session_factory() as session:
-        user = await _user(session, "cloudy")
-        session.add(
-            CloudMachine(
-                id=uuid.uuid4().hex,
-                owner_id=user.id,
-                state=state,
-                active_at=datetime.now(UTC),
-            )
-        )
-        await session.commit()
-        reason = await deletion.refusal(session, user, [])
-    assert reason is not None and "cloud machine" in reason
 
 
 async def test_a_messaging_app_left_in_a_workspace_since_emptied_does_not_refuse(

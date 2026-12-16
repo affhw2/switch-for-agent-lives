@@ -1,3 +1,14 @@
+import { isConsoleGroupChatSummary } from '@switch-console/chat-ui/model/agent-conversations';
+import {
+  SidebarItemMiniButton,
+  SidebarMenuAction,
+  SidebarMenuRow,
+} from '@switch-console/chat-ui/primitives/sidebar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@switch-console/chat-ui/primitives/tooltip';
 import { useQueryClient } from '@tanstack/react-query';
 import { Bot, ChevronRight, DoorOpen, Plus } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
@@ -8,7 +19,6 @@ import { HostTroubleIndicator } from '@renderer/features/remote-hosts/host-troub
 import { AgentDragHandle } from '@renderer/features/switch-rooms/agent-drag';
 import { AgentConnectionIndicator } from '@renderer/features/switch-rooms/connection-health';
 import { roomDetailKey } from '@renderer/features/switch-rooms/room-participants';
-import { isConsoleGroupChatSummary } from '@renderer/features/switch-servers/room-filters';
 import { switchRoomsStore } from '@renderer/features/switch-servers/switch-rooms-store';
 import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { AgentIcon } from '@renderer/lib/components/agent-icon';
@@ -26,13 +36,11 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@renderer/lib/ui/context-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/lib/ui/tooltip';
 import { cn } from '@renderer/utils/utils';
 import type { Agent } from '@shared/core/agents/agents';
 import { AgentStatusSlot } from './agent-status-slot';
 import { DiscoveryFailureIndicator } from './discovery-failure-indicator';
 import { MigrationProblemIndicator } from './migration-problem-indicator';
-import { SidebarItemMiniButton, SidebarMenuAction, SidebarMenuRow } from './sidebar-primitives';
 import { mayChangeRoomMembers } from './sidebar-room-grouping';
 import { depthIndent, roomAgentGroupKey } from './sidebar-store';
 

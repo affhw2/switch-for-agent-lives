@@ -314,4 +314,3 @@ def test_a_rooms_schedules_name_its_agents_by_key_agent_lives_fork():
     [schedule] = doc["room"]["schedules"]
     assert schedule["agents"] == ["switch-expert"]
     RoomSpec.model_validate(doc["room"])
-

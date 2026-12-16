@@ -1,9 +1,9 @@
+import { SettingRow } from '@switch-console/chat-ui/components/setting-row';
+import { Switch } from '@switch-console/chat-ui/primitives/switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { failureText } from '@renderer/lib/errors/describe-failure';
 import { rpc } from '@renderer/lib/ipc';
-import { Switch } from '@renderer/lib/ui/switch';
 import { log } from '@renderer/utils/logger';
-import { SettingRow } from './setting-row';
 
 /**
  * agent-lives fork: per-Switch-agent "Can create rooms" setting. With it on,

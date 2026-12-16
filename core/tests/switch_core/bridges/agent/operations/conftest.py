@@ -5,8 +5,6 @@ Matrix. Shared by the create_room_from_yaml and template tool tests.
 
 from __future__ import annotations
 
-from switch_core.agent_room_creation import CAN_CREATE_ROOMS_KEY
-
 import uuid
 from functools import partial
 from types import SimpleNamespace
@@ -16,6 +14,7 @@ import pytest_asyncio
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from switch_core.agent_room_creation import CAN_CREATE_ROOMS_KEY
 from switch_core.bridges.agent.operations import context as op_context
 from switch_core.bridges.agent.protocol.agent_core import AgentCore
 from switch_core.bridges.resource.service import ResourceService
@@ -55,6 +54,9 @@ class FakeRoomService:
     ) -> None:
         self._sf = session_factory
         self._agents = agent_store
+
+    async def tell_made_by_agent(self, room: Room, creator_agent_id: str) -> None:
+        return None
 
     async def create_room(self, config: RoomCreateConfig) -> RoomCreateResult:
         async with self._sf() as session:
@@ -164,7 +166,7 @@ class FakeLifecycle:
     def get_by_type(self, client_type: str, tenant_id: str) -> list[Any]:
         return [self.admin] if client_type == "admin" else []
 
-    def get_by_agent_id(self, agent_id: str) -> None:
+    def get_tenant_agent(self, agent_id: str, tenant_id: str) -> None:
         return None
 
 

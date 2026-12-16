@@ -101,7 +101,10 @@ describe('fitForAntigravity (agent-lives fork)', () => {
 
   it('leaves out optional fields that do not fit, never a required one, and says so', () => {
     const properties = Object.fromEntries(
-      Array.from({ length: 40 }, (_, i) => [`field_${String(i).padStart(2, '0')}`, { type: 'string' }])
+      Array.from({ length: 40 }, (_, i) => [
+        `field_${String(i).padStart(2, '0')}`,
+        { type: 'string' },
+      ])
     );
     const fitted = fitForAntigravity({
       name: 'create_room',

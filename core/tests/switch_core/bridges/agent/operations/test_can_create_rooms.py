@@ -16,8 +16,8 @@ from switch_core.agent_room_creation import (
     carried_over,
     with_can_create_rooms,
 )
-from switch_core.bridges.agent.operations.callctx import CallContext, call_context
 from switch_core.bridges.agent.operations import definitions as ops
+from switch_core.bridges.agent.operations.callctx import CallContext, call_context
 from switch_core.db.models import Agent, Room
 
 
@@ -36,7 +36,9 @@ async def _room_names(env: dict) -> list[str]:
 
 async def test_create_room_is_refused_without_it(env: dict) -> None:
     await _turn_off(env)
-    with call_context(CallContext(agent_id=env["agent_id"], session_key=None, session=None)):
+    with call_context(
+        CallContext(agent_id=env["agent_id"], session_key=None, session=None)
+    ):
         with pytest.raises(PermissionError, match="Can create rooms"):
             await ops.create_room(
                 name="nope", description="d", agent_names=["claude-code.alice"]
@@ -46,7 +48,9 @@ async def test_create_room_is_refused_without_it(env: dict) -> None:
 
 async def test_create_room_from_yaml_is_refused_without_it(env: dict) -> None:
     await _turn_off(env)
-    with call_context(CallContext(agent_id=env["agent_id"], session_key=None, session=None)):
+    with call_context(
+        CallContext(agent_id=env["agent_id"], session_key=None, session=None)
+    ):
         with pytest.raises(PermissionError, match="Can create rooms"):
             await ops.create_room_from_yaml(
                 "name: nope-yaml\ndescription: d\nagents: [claude-code.alice]\n"

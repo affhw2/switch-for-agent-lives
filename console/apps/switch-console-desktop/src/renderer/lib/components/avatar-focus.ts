@@ -53,7 +53,13 @@ export function useAvatarFocus(identity: string | undefined, area: AvatarArea) {
   const [activeKey, setActiveKey] = useState<string>();
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!identity || !node) return;
+    if (
+      !identity ||
+      !node ||
+      typeof IntersectionObserver === 'undefined' ||
+      typeof matchMedia === 'undefined'
+    )
+      return;
     if (!observer) {
       observer = new IntersectionObserver((entries) => {
         for (const e of entries) {
