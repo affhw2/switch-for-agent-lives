@@ -49,6 +49,7 @@ export function AgentIconPicker({
   size = 84,
   disabled = false,
   forNewAgent = false,
+  agentId,
 }: {
   /** The Switch server whose generated icons are offered. */
   serverId: string | null;
@@ -65,6 +66,7 @@ export function AgentIconPicker({
    * name) rather than the face an existing agent's name draws.
    */
   forNewAgent?: boolean;
+  agentId?: string | null;
   disabled?: boolean;
 }) {
   const [tab, setTab] = useState<PickerTab>('generated');
@@ -143,7 +145,13 @@ export function AgentIconPicker({
           !disabled && 'cursor-pointer hover:opacity-80'
         )}
       >
-        <AgentAvatar name={seedName} iconUrl={shownIconUrl} serverId={serverId} size={size} />
+        <AgentAvatar
+          agentId={agentId}
+          name={seedName}
+          iconUrl={shownIconUrl}
+          serverId={serverId}
+          size={size}
+        />
         {/* Shown at rest rather than on hover: that the picture is editable at
             all is not guessable, and a hover-only affordance answers the
             question only for someone who already suspected the answer. */}

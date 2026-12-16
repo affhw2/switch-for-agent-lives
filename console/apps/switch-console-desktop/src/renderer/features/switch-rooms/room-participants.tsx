@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import { agentsStore } from '@renderer/features/locations/stores/agents-store';
-import { workspacesStore } from '@renderer/features/workspaces/workspaces-store';
 import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { rpc } from '@renderer/lib/ipc';
 import { cn } from '@renderer/utils/utils';
@@ -51,6 +50,7 @@ export function PersonMark({
 }) {
   return (
     <span
+      data-room-participant
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full font-medium',
         size === 'md' ? 'size-7 text-xs' : 'size-[22px] text-[10px]'
@@ -65,21 +65,24 @@ export function PersonMark({
 /** An agent's own picture, beside the human participants' initials discs. */
 export function AgentMark({
   agentId,
-  workspaceId,
-  remoteById,
+  serverId,
+  name,
+  iconUrl,
 }: {
   agentId: string;
-  workspaceId: string | null;
-  remoteById: Map<string, RemoteAgentSummary>;
+  serverId: string | null;
+  name: string;
+  iconUrl: string | null;
 }) {
-  const remote = remoteById.get(agentId) ?? null;
   return (
-    <span className="flex size-7 shrink-0 items-center justify-center">
+    <span data-room-participant className="flex size-14 shrink-0 items-center justify-center">
       <AgentAvatar
-        name={agentNameFor(agentId, workspaceId, remoteById)}
-        iconUrl={remote?.iconUrl ?? null}
-        serverId={workspaceId && workspacesStore.serverIdFor(workspaceId)}
-        size={26}
+        agentId={agentId}
+        area="room"
+        name={name}
+        iconUrl={iconUrl}
+        serverId={serverId}
+        size={52}
       />
     </span>
   );

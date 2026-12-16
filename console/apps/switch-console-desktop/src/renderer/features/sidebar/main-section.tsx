@@ -5,10 +5,10 @@ import { UnreadBadge } from '@renderer/features/chats/components/unread-badge';
 import { chatsStore } from '@renderer/features/chats/stores/chats';
 import { ManagedAgentList } from '@renderer/features/managed-agents/managed-agent-list';
 import { useManagedAgents } from '@renderer/features/managed-agents/use-managed-agents';
-import { BuddyAvatar } from '@renderer/features/switch-buddy/buddy-avatar';
 import { expectedBuddyName } from '@renderer/features/switch-buddy/buddy-identity';
 import { useBuddyPending } from '@renderer/features/switch-buddy/buddy-pending';
 import { buddyPerson } from '@renderer/features/switch-buddy/buddy-person';
+import { AgentDropTarget } from '@renderer/features/switch-rooms/agent-drop-target';
 import { appsOf, inApp } from '@renderer/features/switch-servers/room-apps';
 import {
   byActivity,
@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/switch-servers/room-order';
 import { switchServersStore } from '@renderer/features/switch-servers/switch-servers-store';
 import { useListedRoomsInActiveScope } from '@renderer/features/switch-servers/use-listed-rooms';
+import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { BridgeIcon, hasBridgeIcon } from '@renderer/lib/components/bridge-icon';
 import { useFeatureFlags } from '@renderer/lib/hooks/useFeatureFlags';
 import { useCurrentViewId } from '@renderer/lib/layout/navigation-provider';
@@ -24,6 +25,7 @@ import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { appState } from '@renderer/lib/stores/app-state';
 import { Badge } from '@renderer/lib/ui/badge';
 import { SegmentedControl } from '@renderer/lib/ui/segmented-control';
+import { BUDDY_ICON_URL } from '@shared/core/agents/switch-buddy';
 import { BUILD_FEATURE_FLAGS } from '@shared/core/feature-flags/feature-flags';
 import type { RemoteRoomSummary } from '@shared/core/switch-servers/switch-servers';
 import { NewRoomRow } from './new-room-row';
@@ -116,9 +118,16 @@ const PendingBuddyRow = observer(function PendingBuddyRow({ serverId }: { server
       title={`${name} — connect an AI provider to start it`}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => appState.navigation.navigate('switchBuddy', { serverId })}
-      className="h-[32px] py-0 text-[13.5px]"
+      className="h-[48px] py-0 text-[13.5px]"
     >
-      <BuddyAvatar size={20} shape="round" />
+      <AgentAvatar
+        name={name}
+        serverId={serverId}
+        agentId="pending-buddy"
+        area="rail"
+        iconUrl={BUDDY_ICON_URL}
+        size={40}
+      />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <Badge
         variant="outline"
@@ -225,7 +234,7 @@ export function RoomListRow({
       title={room.bridgeDisplayName ? `${room.name} · ${room.bridgeDisplayName}` : room.name}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onOpen}
-      className="h-[30px] py-0 text-[13px]"
+      className="relative h-[30px] py-0 text-[13px]"
     >
       {hasBridgeIcon(room.bridgeType) ? (
         <BridgeIcon bridgeType={room.bridgeType} size={17} className="shrink-0" />
@@ -234,6 +243,7 @@ export function RoomListRow({
       )}
       <span className="min-w-0 flex-1 truncate">{room.name}</span>
       <UnreadBadge roomId={roomId} />
+      <AgentDropTarget roomId={roomId} />
     </SidebarMenuRow>
   );
 }

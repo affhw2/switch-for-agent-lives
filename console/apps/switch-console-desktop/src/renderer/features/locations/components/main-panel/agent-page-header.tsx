@@ -132,6 +132,7 @@ export const AgentPageHeader = observer(function AgentPageHeader() {
       avatar={
         editableIcon ? (
           <AgentIconPicker
+            agentId={agent?.switchAgentId ?? agent?.id}
             serverId={agent?.serverId ?? null}
             name={title}
             iconUrl={remote?.iconUrl ?? null}
@@ -141,7 +142,13 @@ export const AgentPageHeader = observer(function AgentPageHeader() {
         ) : (
           // Not registered on a server yet, so there is nothing to change the
           // icon on — shown, but not offered as editable.
-          <AgentAvatar name={title} iconUrl={null} serverId={agent?.serverId ?? null} size={88} />
+          <AgentAvatar
+            agentId={agent?.switchAgentId ?? agent?.id}
+            name={title}
+            iconUrl={null}
+            serverId={agent?.serverId ?? null}
+            size={88}
+          />
         )
       }
       title={title}

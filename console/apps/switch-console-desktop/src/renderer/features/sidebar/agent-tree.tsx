@@ -60,6 +60,7 @@ const AgentSessions = observer(function AgentSessions({
         return (
           <div key={roomKey}>
             <RoomRow
+              roomId={roomKey}
               label={roomLabel(roomKey)}
               nameKnown={isRoomNameKnown(roomKey)}
               nameBlockedBySignIn={switchRoomsStore.roomNameBlockedBySignIn(roomKey)}

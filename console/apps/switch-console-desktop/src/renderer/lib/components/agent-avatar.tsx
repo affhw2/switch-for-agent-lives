@@ -4,6 +4,8 @@ import { useAvatarSettings } from '@renderer/lib/stores/use-avatar-settings';
 import { cn } from '@renderer/utils/utils';
 import { agentInitials, resolveAgentAvatarSrc } from '@shared/core/agents/agent-avatar';
 import { BUDDY_ICON_URL } from '@shared/core/agents/switch-buddy';
+import { useAvatarFocus, type AvatarArea } from './avatar-focus';
+import { avatarMotionSeed, LivingFace, gazeDrawingUrl } from './living-face';
 
 /** The image an agent's avatar shows, or null for its initials. */
 export function agentAvatarSrc(
@@ -46,6 +48,8 @@ export function AgentAvatar({
   name,
   iconUrl,
   serverId,
+  agentId,
+  area = 'profile',
   size = 16,
   className,
 }: {
@@ -60,8 +64,12 @@ export function AgentAvatar({
   serverId: string | null;
   /** Rendered size in pixels. Default: 16. */
   size?: number;
+  agentId?: string | null;
+  area?: AvatarArea;
   className?: string;
 }) {
+  const identity = agentId ? JSON.stringify([serverId, agentId]) : undefined;
+  const { ref, active } = useAvatarFocus(identity, area);
   const avatarSettings = useAvatarSettings(serverId);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = agentAvatarSrc(iconUrl, name, avatarSettings.thirdPartyAvatarsEnabled);
@@ -84,6 +92,8 @@ export function AgentAvatar({
   if (src === null || failedSrc === src) {
     return (
       <span
+        ref={ref}
+        data-avatar-active={active || undefined}
         className={cn(
           shape,
           'bg-background-tertiary font-medium text-foreground-muted emdark:bg-background-3'
@@ -100,17 +110,36 @@ export function AgentAvatar({
     );
   }
 
+  const seed = active && identity ? avatarMotionSeed(identity) : 0;
+  const drawing = active ? gazeDrawingUrl(src) : null;
+  const custom = active && !drawing && iconUrl !== BUDDY_ICON_URL;
   return (
-    <span className={shape} style={{ width: size, height: size }}>
+    <span
+      ref={ref}
+      data-avatar-active={active || undefined}
+      className={cn(shape, 'relative')}
+      style={{ width: size, height: size }}
+    >
       <img
         key={tries}
         src={src}
         alt=""
         width={size}
         height={size}
-        className="size-full rounded-full object-cover"
+        className={cn('size-full rounded-full object-cover', custom && 'custom-portrait')}
+        style={
+          custom
+            ? {
+                animationDuration: 8 + (seed % 1901) / 1000 + 's',
+                animationDelay: -(seed % 1401) + 'ms',
+              }
+            : undefined
+        }
         onError={() => setFailedSrc(src)}
       />
+      {identity && active && (drawing || iconUrl === BUDDY_ICON_URL) && (
+        <LivingFace key={src} identity={identity} seed={seed} url={drawing} size={size} />
+      )}
     </span>
   );
 }

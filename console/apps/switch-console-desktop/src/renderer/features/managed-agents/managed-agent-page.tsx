@@ -214,6 +214,7 @@ function ManagedAgentPageContent({
           <AgentHeaderLayout
             avatar={
               <AgentIconPicker
+                agentId={agent.agentId}
                 serverId={agent.serverId}
                 name={title}
                 iconUrl={draft.iconUrl}

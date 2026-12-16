@@ -15,10 +15,13 @@ import { opensAsConsoleChat } from '@renderer/features/chats/console-chat-redire
 import { chatFailure } from '@renderer/features/chats/stores/chat-errors';
 import { chatsStore } from '@renderer/features/chats/stores/chats';
 import { useManagedAgents } from '@renderer/features/managed-agents/use-managed-agents';
+import { AgentDragHandle } from '@renderer/features/switch-rooms/agent-drag';
+import { AgentDropTarget } from '@renderer/features/switch-rooms/agent-drop-target';
 import { isConsoleGroupChatSummary } from '@renderer/features/switch-servers/room-filters';
 import { switchRoomsStore } from '@renderer/features/switch-servers/switch-rooms-store';
 import { switchServersStore } from '@renderer/features/switch-servers/switch-servers-store';
 import { workspacesStore } from '@renderer/features/workspaces/workspaces-store';
+import { RoomRoster } from '@renderer/lib/components/avatar-membership';
 import { bridgePlatformLabel } from '@renderer/lib/components/bridge-platform';
 import { failureText } from '@renderer/lib/errors/describe-failure';
 import { useFeatureFlags } from '@renderer/lib/hooks/useFeatureFlags';
@@ -42,7 +45,7 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/lib/ui/dropdown-menu';
 import { cn } from '@renderer/utils/utils';
-import { chatAgentLabel } from '@shared/core/chats/chats';
+import { type ChatAgent, chatAgentLabel } from '@shared/core/chats/chats';
 import type { RemoteRoomDetail } from '@shared/core/switch-servers/switch-servers';
 import {
   AddAgentPanel,
@@ -154,8 +157,9 @@ export const RoomSidePanel = observer(function RoomSidePanel({ roomId }: { roomI
   const viewerId = serverId ? (switchServersStore.statusFor(serverId)?.user?.id ?? null) : null;
   // A room that could not be read is not an empty one: say so, rather than "no agents yet".
   const unreadable = !consoleChat && detail.isError;
-  const agentIds = chat ? chat.agents.map((agent) => agent.id) : (room?.agentIds ?? []);
-  const chatNames = new Map((chat?.agents ?? []).map((agent) => [agent.id, chatAgentLabel(agent)]));
+  const chatAgentIds = chat?.agents.map((agent) => agent.id) ?? [];
+  const agentIds = consoleChat ? chatAgentIds : (room?.agentIds ?? chatAgentIds);
+  const chatAgents = new Map((chat?.agents ?? []).map((agent) => [agent.id, agent]));
   const people = consoleChat
     ? (members.data ?? []).map((member) => ({
         key: member.userId,
@@ -196,6 +200,7 @@ export const RoomSidePanel = observer(function RoomSidePanel({ roomId }: { roomI
       removeAgent: (agentId) => async () => {
         await rpc.chats.removeAgent({ serverId, roomId, agentId });
         chatsStore.dropAgent(roomId, agentId);
+        await switchRoomsStore.refreshRoomState();
       },
       // The owner stays: there is no one to hand the chat to.
       removePerson: (key) =>
@@ -292,6 +297,7 @@ export const RoomSidePanel = observer(function RoomSidePanel({ roomId }: { roomI
 
   return (
     <aside
+      data-room-roster
       aria-label="Room"
       className="flex w-[260px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-border p-2"
     >
@@ -308,34 +314,42 @@ export const RoomSidePanel = observer(function RoomSidePanel({ roomId }: { roomI
           Add participants
         </Button>
       )}
-      <Fold
-        title="Agents"
-        count={agentIds.length}
-        onAdd={consoleChat ? null : controls.addAgents}
-        addLabel="Add agents"
-      >
-        {unreadable ? (
-          <Note>{failureText(detail.error, 'Could not read who is in this room.')}</Note>
-        ) : agentIds.length === 0 ? (
-          <Note>No agents in this room yet.</Note>
-        ) : (
-          agentIds.map((agentId) => (
-            <AgentRow
-              key={agentId}
-              agentId={agentId}
-              roomId={roomId}
-              workspaceId={workspaceId}
-              serverId={serverId}
-              name={chatNames.get(agentId) ?? null}
-              status={room?.agentStatuses[agentId]}
-              roles={room?.roles ?? []}
-              controls={controls}
-              act={act}
-            />
-          ))
-        )}
-      </Fold>
+      <div className="agent-roster-target relative">
+        <Fold
+          title="Agents"
+          count={agentIds.length}
+          onAdd={consoleChat ? null : controls.addAgents}
+          addLabel="Add agents"
+        >
+          {unreadable ? (
+            <Note>{failureText(detail.error, 'Could not read who is in this room.')}</Note>
+          ) : (
+            <>
+              {(chat || room) && (
+                <RoomRoster key={roomId}>
+                  {agentIds.map((agentId) => (
+                    <AgentRow
+                      key={agentId}
+                      agentId={agentId}
+                      roomId={roomId}
+                      workspaceId={workspaceId}
+                      serverId={serverId}
+                      chatAgent={chatAgents.get(agentId) ?? null}
+                      status={room?.agentStatuses[agentId]}
+                      roles={room?.roles ?? []}
+                      controls={controls}
+                      act={act}
+                    />
+                  ))}
+                </RoomRoster>
+              )}
+              {agentIds.length === 0 && <Note>No agents in this room yet.</Note>}
+            </>
+          )}
+        </Fold>
 
+        <AgentDropTarget roomId={roomId} />
+      </div>
       <Fold
         title={consoleChat ? 'People' : 'People seen here'}
         count={people.length}
@@ -516,7 +530,7 @@ const AgentRow = observer(function AgentRow({
   roomId,
   workspaceId,
   serverId,
-  name,
+  chatAgent,
   status,
   roles,
   controls,
@@ -526,7 +540,7 @@ const AgentRow = observer(function AgentRow({
   roomId: string;
   workspaceId: string | null;
   serverId: string | null;
-  name: string | null;
+  chatAgent: ChatAgent | null;
   status: string | undefined;
   /** The room's roles; those this agent holds are shown beside its status. */
   roles: RemoteRoomDetail['roles'];
@@ -539,7 +553,10 @@ const AgentRow = observer(function AgentRow({
   const managed = useManagedAgents(serverId);
   const own = (managed.data ?? []).find((agent) => agent.agentId === agentId) ?? null;
   const [busy, setBusy] = useState(false);
-  const label = name ?? agentNameFor(agentId, workspaceId, remoteById);
+  const label = chatAgent
+    ? chatAgentLabel(chatAgent)
+    : agentNameFor(agentId, workspaceId, remoteById);
+  const remote = remoteById.get(agentId);
   const held = rolesHeldBy(roles, remoteById.get(agentId)?.name ?? null);
   const presence = roomAgentPresence(status);
   const detail = [status === undefined ? null : presence.label, ...held]
@@ -548,18 +565,31 @@ const AgentRow = observer(function AgentRow({
 
   const body = (
     <>
-      <span className="relative flex shrink-0">
-        <AgentMark agentId={agentId} workspaceId={workspaceId} remoteById={remoteById} />
-        {status !== undefined && (
-          <span
-            aria-hidden
-            className={cn(
-              'absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background',
-              TONE_CLASS[presence.tone]
-            )}
+      <AgentDragHandle
+        agent={serverId ? { id: agentId, serverId, name: label, roomId } : null}
+        roomName={
+          chatsStore.chat(roomId)?.name ?? switchRoomsStore.roomNameById(roomId) ?? undefined
+        }
+        remove={controls.removeAgent(agentId)}
+      >
+        <span className="relative flex shrink-0">
+          <AgentMark
+            agentId={agentId}
+            serverId={serverId}
+            name={remote?.name ?? chatAgent?.name ?? label}
+            iconUrl={remote?.iconUrl ?? chatAgent?.iconUrl ?? null}
           />
-        )}
-      </span>
+          {status !== undefined && (
+            <span
+              aria-hidden
+              className={cn(
+                'absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background',
+                TONE_CLASS[presence.tone]
+              )}
+            />
+          )}
+        </span>
+      </AgentDragHandle>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[13px] text-foreground">{label}</span>
         {detail && <span className="truncate text-xs text-foreground-muted">{detail}</span>}
@@ -721,6 +751,7 @@ function Fold({
       <div className="flex items-center gap-1 px-1 pb-1">
         <button
           type="button"
+          data-roster-landmark
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="flex flex-1 items-center gap-1 text-xs font-medium text-foreground-muted hover:text-foreground"

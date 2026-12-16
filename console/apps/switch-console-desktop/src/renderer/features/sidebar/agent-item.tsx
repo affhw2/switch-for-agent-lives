@@ -123,6 +123,8 @@ export const SidebarAgentItem = observer(function SidebarAgentItem({
     <ContextMenu>
       <ContextMenuTrigger>
         <SidebarAgentRow
+          membershipId={agent.switchAgentId ?? null}
+          agentId={agent.switchAgentId ?? agent.id}
           label={label}
           iconUrl={iconUrl}
           serverId={agent.serverId}

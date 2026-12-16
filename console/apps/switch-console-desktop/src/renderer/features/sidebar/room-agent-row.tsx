@@ -1,9 +1,14 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Bot, ChevronRight, DoorOpen, Plus } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
+import { chatsStore } from '@renderer/features/chats/stores/chats';
 import { getLocationStore } from '@renderer/features/locations/stores/location-selectors';
 import { hostReachabilityStore } from '@renderer/features/remote-hosts/host-reachability-store';
 import { HostTroubleIndicator } from '@renderer/features/remote-hosts/host-trouble-indicator';
+import { AgentDragHandle } from '@renderer/features/switch-rooms/agent-drag';
 import { AgentConnectionIndicator } from '@renderer/features/switch-rooms/connection-health';
+import { roomDetailKey } from '@renderer/features/switch-rooms/room-participants';
+import { isConsoleGroupChatSummary } from '@renderer/features/switch-servers/room-filters';
 import { switchRoomsStore } from '@renderer/features/switch-servers/switch-rooms-store';
 import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { AgentIcon } from '@renderer/lib/components/agent-icon';
@@ -57,6 +62,7 @@ export const RoomAgentRow = observer(function RoomAgentRow({
   hasSessions: boolean;
   depth: number;
 }) {
+  const queryClient = useQueryClient();
   const { navigate } = useNavigate();
   const showCreateSessionModal = useShowModal('sessionModal');
   const { toastPromise } = useToast();
@@ -85,27 +91,43 @@ export const RoomAgentRow = observer(function RoomAgentRow({
 
   if (!location) return null;
 
+  const workspaceId = switchRoomsStore.roomWorkspaceId(roomId);
+  const roomLabel = switchRoomsStore.roomNameById(roomId) ?? 'the room';
+  const chat = chatsStore.chat(roomId);
+  const switchId = agent.switchAgentId;
+  const removeMember = !switchId
+    ? null
+    : chat && isConsoleGroupChatSummary(chat)
+      ? chat.canManage && agent.serverId
+        ? async () => {
+            await rpc.chats.removeAgent({ serverId: agent.serverId!, roomId, agentId: switchId });
+            chatsStore.dropAgent(roomId, switchId);
+            await switchRoomsStore.refreshRoomState();
+          }
+        : null
+      : workspaceId && mayChangeRoomMembers(roomId)
+        ? async () => {
+            await rpc.workspaces.removeRoomAgent({ workspaceId, roomId, agentId: switchId });
+            await Promise.all([
+              switchRoomsStore.refreshRoomState(),
+              queryClient.invalidateQueries({ queryKey: roomDetailKey(workspaceId, roomId) }),
+            ]);
+          }
+        : null;
   const removeFromRoom = () => {
-    const workspaceId = switchRoomsStore.roomWorkspaceId(roomId);
-    if (!workspaceId || !agent.switchAgentId) return;
-    const roomLabel = switchRoomsStore.roomNameById(roomId) ?? 'the room';
-    void toastPromise(
-      rpc.workspaces
-        .removeRoomAgent({ workspaceId, roomId, agentId: agent.switchAgentId })
-        .then(() => switchRoomsStore.refreshRoomState()),
-      {
-        loading: `Removing ${label} from ${roomLabel}…`,
-        success: `${label} was removed from ${roomLabel}`,
-        error: (error) => failureText(error, `Could not remove ${label} from ${roomLabel}.`),
-      }
-    );
+    if (!removeMember) return;
+    void toastPromise(removeMember(), {
+      loading: `Removing ${label} from ${roomLabel}…`,
+      success: `${label} was removed from ${roomLabel}`,
+      error: (error) => failureText(error, `Could not remove ${label} from ${roomLabel}.`),
+    });
   };
 
   return (
     <ContextMenu>
       <ContextMenuTrigger>
         <SidebarMenuRow
-          className="group/row flex justify-between"
+          className="group/row flex h-[50px] justify-between py-0"
           data-active={isActive || undefined}
           isActive={isActive}
           onMouseDown={(e) => e.preventDefault()}
@@ -116,15 +138,27 @@ export const RoomAgentRow = observer(function RoomAgentRow({
           {/* Indent on the content, not the row, so the highlight still spans
               the sidebar's full width at every depth. */}
           <div className="flex min-w-0 flex-1 items-center gap-[9px]" style={depthIndent(depth)}>
-            <span className="flex size-[18px] shrink-0 items-center justify-center">
-              <AgentAvatar
-                name={label}
-                iconUrl={iconUrl}
-                serverId={agent.serverId}
-                size={21}
-                className="-mx-[1.5px] bg-transparent"
-              />
-            </span>
+            <AgentDragHandle
+              remove={removeMember}
+              roomName={roomLabel}
+              agent={
+                agent.serverId && agent.switchAgentId
+                  ? { id: agent.switchAgentId, serverId: agent.serverId, name: label, roomId }
+                  : null
+              }
+            >
+              <span className="flex size-[42px] shrink-0 items-center justify-center">
+                <AgentAvatar
+                  agentId={agent.switchAgentId ?? agent.id}
+                  area="rail"
+                  name={label}
+                  iconUrl={iconUrl}
+                  serverId={agent.serverId}
+                  size={42}
+                  className="bg-transparent"
+                />
+              </span>
+            </AgentDragHandle>
             <SidebarMenuAction
               aria-label={`Open agent ${label}`}
               className="flex-initial truncate select-none"
@@ -212,7 +246,7 @@ export const RoomAgentRow = observer(function RoomAgentRow({
           )}
         </SidebarMenuRow>
       </ContextMenuTrigger>
-      {mayChangeRoomMembers(roomId) && (
+      {removeMember && (
         <ContextMenuContent>
           <ContextMenuItem variant="destructive" onClick={removeFromRoom}>
             <DoorOpen className="size-4" />

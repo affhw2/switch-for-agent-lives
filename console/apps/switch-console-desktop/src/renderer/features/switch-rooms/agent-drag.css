@@ -1,0 +1,113 @@
+[data-agent-handle] {
+  cursor: grab;
+}
+[data-carry-overlay] {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  pointer-events: none;
+  transform-origin: 50% 80%;
+}
+[data-carry-overlay] > * {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  transform-origin: var(--grip-x, 50%) 24%;
+}
+[data-carry-overlay] > span {
+  background: var(--bg-tertiary);
+}
+.agent-room-drop,
+.agent-remove-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+.agent-room-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  padding: 2px 6px;
+  color: var(--fg-dim);
+  background: var(--bg-background, #202329);
+  border: 1px dashed currentColor;
+}
+.agent-room-drop[data-eligible],
+.agent-remove-drop {
+  background: var(--bg-info-soft, #253749);
+  color: var(--fg-info, #c9e6ff);
+  border: 1px dashed currentColor;
+}
+.agent-room-drop span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-remove-drop {
+  position: fixed;
+  z-index: 9000;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  min-height: 48px;
+  max-width: 85vw;
+  padding: 8px 20px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-carry-overlay] > * {
+    rotate: var(--carry-angle, 0deg);
+    animation: agent-pick-up 460ms ease-in-out both;
+  }
+  @keyframes agent-pick-up {
+    0% {
+      transform: translate(var(--pickup-x, 0px), var(--pickup-y, 0px)) scale(1);
+    }
+    16% {
+      transform: scale(1.06, 0.92);
+    }
+    48% {
+      transform: translateY(-4%) scale(0.96, 1.06);
+    }
+    75% {
+      transform: translateY(1%);
+    }
+    100% {
+      transform: none;
+    }
+  }
+}
+
+.agent-roster-target > .agent-room-drop {
+  align-items: flex-start;
+  justify-content: flex-end;
+  background: transparent;
+}
+.agent-roster-target > .agent-room-drop > span {
+  background: var(--bg-background, #202329);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.agent-room-drop {
+  pointer-events: none;
+}
+.agent-room-drop[data-over] {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+[data-carry-arrival][data-arriving] [data-avatar-active] {
+  --arrival: none;
+}
+
+[data-carry-seat] {
+  visibility: hidden;
+}

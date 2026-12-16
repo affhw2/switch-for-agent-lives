@@ -1,6 +1,7 @@
 import { Bot } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import type { CSSProperties, ReactNode } from 'react';
+import { AgentDragHandle } from '@renderer/features/switch-rooms/agent-drag';
 import { AgentAvatar } from '@renderer/lib/components/agent-avatar';
 import { AgentIcon } from '@renderer/lib/components/agent-icon';
 import { sidebarStore } from '@renderer/lib/stores/app-state';
@@ -18,6 +19,8 @@ import { depthIndent } from './sidebar-store';
  * the one warning the status slot shows, and the row's own buttons.
  */
 export const SidebarAgentRow = observer(function SidebarAgentRow({
+  agentId,
+  membershipId = agentId,
   label,
   iconUrl,
   serverId,
@@ -33,6 +36,8 @@ export const SidebarAgentRow = observer(function SidebarAgentRow({
   showProviderMark = true,
   title,
 }: {
+  agentId: string;
+  membershipId?: string | null;
   label: string;
   iconUrl: string | null;
   /** The Switch server this agent belongs to, or null when it has none. */
@@ -58,7 +63,7 @@ export const SidebarAgentRow = observer(function SidebarAgentRow({
 }) {
   return (
     <SidebarMenuRow
-      className="group/row flex h-[32px] justify-between py-0 text-[13.5px]"
+      className="group/row flex h-[56px] justify-between py-0 text-[13.5px]"
       data-active={isActive || undefined}
       isActive={isActive}
       title={title}
@@ -69,21 +74,24 @@ export const SidebarAgentRow = observer(function SidebarAgentRow({
           selection highlight still spans the sidebar's full width at every
           depth. */}
       <div className="flex min-w-0 flex-1 items-center gap-[9px]" style={depthIndent(depth)}>
-        {/* 24px inside a 20px slot, so the larger circle reads at the same
-            weight as the provider glyphs it replaced without growing the row or
-            shifting the label. */}
-        <span className="relative flex size-[20px] shrink-0 items-center justify-center">
-          <span className="-mx-[2px] flex shrink-0" style={presence ? PRESENCE_NOTCH : undefined}>
-            <AgentAvatar
-              name={label}
-              iconUrl={iconUrl}
-              serverId={serverId}
-              size={24}
-              className={cn('bg-transparent', dimmed && 'opacity-60')}
-            />
+        <AgentDragHandle
+          agent={serverId && membershipId ? { id: membershipId, serverId, name: label } : null}
+        >
+          <span className="relative flex size-[48px] shrink-0 items-center justify-center">
+            <span className="flex shrink-0" style={presence ? PRESENCE_NOTCH : undefined}>
+              <AgentAvatar
+                agentId={agentId}
+                area="rail"
+                name={label}
+                iconUrl={iconUrl}
+                serverId={serverId}
+                size={48}
+                className={cn('bg-transparent', dimmed && 'opacity-60')}
+              />
+            </span>
+            {presence && <PresenceDot presence={presence} />}
           </span>
-          {presence && <PresenceDot presence={presence} />}
-        </span>
+        </AgentDragHandle>
         <SidebarMenuAction
           aria-label={`Open agent ${label}`}
           className="flex-initial truncate select-none"
@@ -130,9 +138,9 @@ const DOT_COLOR: Record<AgentPresence['tone'], string> = {
 /**
  * A see-through circle cut from the avatar's corner, a little larger than the
  * dot centred in it, so the dot stands clear on whatever is behind the row.
- * The dot's centre is at 20.5px of the 24px avatar.
+ * The dot's centre is at 44.5px of the 48px avatar.
  */
-const NOTCH_MASK = 'radial-gradient(circle at 20.5px 20.5px, transparent 5px, #000 5.5px)';
+const NOTCH_MASK = 'radial-gradient(circle at 44.5px 44.5px, transparent 5px, #000 5.5px)';
 const PRESENCE_NOTCH: CSSProperties = { maskImage: NOTCH_MASK, WebkitMaskImage: NOTCH_MASK };
 
 function PresenceDot({ presence }: { presence: AgentPresence }) {
@@ -144,7 +152,7 @@ function PresenceDot({ presence }: { presence: AgentPresence }) {
             role="img"
             aria-label={presence.label}
             className={cn(
-              'absolute -right-[2px] -bottom-[2px] size-[7px] rounded-full',
+              'absolute right-0 bottom-0 size-[7px] rounded-full',
               DOT_COLOR[presence.tone]
             )}
           />

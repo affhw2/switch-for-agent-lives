@@ -151,6 +151,7 @@ export const RoomTree = observer(function RoomTree() {
             id={makeDndId(ROOMS_CONTAINER, roomKey)}
             header={
               <RoomRow
+                roomId={roomKey}
                 label={roomLabel(roomKey)}
                 nameKnown={isRoomNameKnown(roomKey)}
                 nameBlockedBySignIn={switchRoomsStore.roomNameBlockedBySignIn(roomKey)}

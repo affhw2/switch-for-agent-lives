@@ -1,6 +1,7 @@
 import { ChevronRight, DoorOpen, ExternalLink, MoreVertical, Plus, Trash2 } from 'lucide-react';
 import { chatsStore } from '@renderer/features/chats/stores/chats';
 import type { SessionStore } from '@renderer/features/sessions/stores/session-store';
+import { AgentDropTarget } from '@renderer/features/switch-rooms/agent-drop-target';
 import { openRoomChannel } from '@renderer/features/switch-rooms/room-links';
 import { switchRoomsStore as roomConnectionsStore } from '@renderer/features/switch-rooms/switch-rooms-store';
 import { switchRoomsStore } from '@renderer/features/switch-servers/switch-rooms-store';
@@ -168,6 +169,7 @@ export function groupByRoom(
  * needs for the room's name on affordances most people never press.
  */
 export function RoomRow({
+  roomId,
   label,
   hasChildren,
   expanded,
@@ -184,6 +186,7 @@ export function RoomRow({
   badge = null,
 }: {
   label: string;
+  roomId?: string;
   /** Whether there is anything under this room to unfold. */
   hasChildren: boolean;
   /** False when `label` is a stand-in because the room's name has not loaded.
@@ -221,7 +224,7 @@ export function RoomRow({
   return (
     <SidebarMenuRow
       className={cn(
-        'group/room flex items-center gap-[9px]',
+        'group/room relative flex items-center gap-[9px]',
         onSelect === null && 'cursor-default'
       )}
       isActive={isActive}
@@ -230,6 +233,7 @@ export function RoomRow({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onSelect ?? undefined}
     >
+      {roomId && roomId !== UNASSIGNED_ROOM_KEY && <AgentDropTarget roomId={roomId} />}
       <span
         className="flex size-4 shrink-0 items-center justify-center"
         style={{ marginLeft: depthIndent(depth).paddingLeft }}
