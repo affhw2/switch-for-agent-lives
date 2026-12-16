@@ -29,6 +29,10 @@ const toolingAlias = {
 };
 
 export default defineConfig({
+  // Bundled portraits live beside the public bridge assets, outside console/.
+  server: {
+    fs: { allow: [resolve(__dirname, '../..'), resolve(__dirname, '../../../assets/portraits')] },
+  },
   resolve: { alias },
   test: {
     projects: [

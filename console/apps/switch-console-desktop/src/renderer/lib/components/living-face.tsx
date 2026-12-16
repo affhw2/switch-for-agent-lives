@@ -1,98 +1,16 @@
 import { BuddyFace } from '@switch-console/chat-ui/components/buddy-face';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { crewPortrait } from './crew-portraits';
 import { installEyeLids } from './eye-lids';
 import { faceMotion } from './face-motion';
+import { drawing, shadeBody } from './portrait-depth';
 import { scheduleGestures } from './rare-gestures';
 import './avatar-motion.css';
 
 const MOUSE_INTEREST_MS = 4500;
-const ns = 'http://www.w3.org/2000/svg';
-const shapes = new Set([
-  'svg',
-  'g',
-  'defs',
-  'use',
-  'path',
-  'rect',
-  'circle',
-  'ellipse',
-  'polygon',
-  'line',
-  'polyline',
-  'clipPath',
-]);
-const geometry = new Set([
-  'viewBox',
-  'shape-rendering',
-  'd',
-  'transform',
-  'x',
-  'y',
-  'x1',
-  'x2',
-  'y1',
-  'y2',
-  'cx',
-  'cy',
-  'r',
-  'rx',
-  'ry',
-  'width',
-  'height',
-  'points',
-  'stroke-width',
-  'stroke-linecap',
-  'stroke-linejoin',
-  'fill-rule',
-  'clip-rule',
-  'opacity',
-  'fill-opacity',
-  'stroke-opacity',
-]);
-
-// Rebuild only drawing primitives. IDs and references stay local to this portrait,
-// including when the same seed appears on two different agents.
-function drawing(
-  source: Element,
-  prefix: string,
-  budget: { remaining: number },
-  depth = 0
-): SVGElement | null {
-  if (depth > 24 || --budget.remaining < 0)
-    throw new Error('Avatar drawing exceeds its geometry budget');
-  if (!shapes.has(source.localName)) return null;
-  const instance = source.localName === 'use';
-  const node = document.createElementNS(ns, instance ? 'g' : source.localName);
-  for (const { name, value } of Array.from(source.attributes)) {
-    if (geometry.has(name)) node.setAttribute(name, value);
-    else if ((name === 'fill' || name === 'stroke') && /^(none|#[0-9a-f]{3,8})$/i.test(value))
-      node.setAttribute(name, value);
-    else if (name === 'id' && source.localName === 'clipPath') node.id = prefix + value;
-    else if (name === 'clip-path' && /^url\(#[\w-]+\)$/.test(value))
-      node.setAttribute(name, value.replace('#', '#' + prefix));
-    else if (name === 'class' && ['dbga-hop', 'dbga-eye', 'dbga-look'].includes(value))
-      node.setAttribute(name, value);
-  }
-  // A <use> instance paints a shadow tree. Expand the same local geometry
-  // so Chromium applies gaze and eyelid transforms to the eyes it paints.
-  if (instance) {
-    const href = source.getAttribute('href');
-    const target = href?.startsWith('#') && source.ownerDocument.getElementById(href.slice(1));
-    if (target) {
-      const shape = drawing(target, prefix, budget, depth + 1);
-      if (shape) node.append(shape);
-    }
-  }
-  for (const child of source.children) {
-    if (source.localName === 'defs' && child.localName !== 'clipPath') continue;
-    const shape = drawing(child, prefix, budget, depth + 1);
-    if (shape) node.append(shape);
-  }
-  return node;
-}
-
 export function gazeDrawingUrl(src: string) {
+  if (crewPortrait(src)) return src;
   try {
     const url = new URL(src);
     if (
@@ -114,6 +32,8 @@ function GazeDrawing({ url }: { url: string }) {
   const result = useQuery({
     queryKey: ['agent-gaze-drawing', url],
     queryFn: async ({ signal }) => {
+      const portrait = crewPortrait(url);
+      if (portrait) return portrait.vector;
       const response = await fetch(url, {
         signal,
         credentials: 'omit',
@@ -142,6 +62,7 @@ function GazeDrawing({ url }: { url: string }) {
       return; // Keep the raster portrait if the vector is malformed.
     }
     if (svg) {
+      if (crewPortrait(url)) shadeBody(svg, prefix);
       svg.setAttribute('width', '100%');
       svg.setAttribute('height', '100%');
       const current = slot.current;
@@ -152,7 +73,7 @@ function GazeDrawing({ url }: { url: string }) {
         current.replaceChildren();
       };
     }
-  }, [result.data, prefix]);
+  }, [result.data, prefix, url]);
   return <span ref={slot} className="block size-full" />;
 }
 

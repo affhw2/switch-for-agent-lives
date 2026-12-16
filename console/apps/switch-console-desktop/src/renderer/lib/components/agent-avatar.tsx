@@ -7,6 +7,7 @@ import { isOwnBuddy } from '@renderer/features/switch-buddy/own-buddies';
 import { useAvatarSettings } from '@renderer/lib/stores/use-avatar-settings';
 import { cn } from '@renderer/utils/utils';
 import { useAvatarFocus, type AvatarArea } from './avatar-focus';
+import { crewPortrait } from './crew-portraits';
 import { avatarMotionSeed, LivingFace, gazeDrawingUrl } from './living-face';
 
 /**
@@ -156,7 +157,7 @@ export const AgentAvatar = observer(function AgentAvatar({
     >
       <img
         key={tries}
-        src={src}
+        src={crewPortrait(src)?.image ?? src}
         alt=""
         width={size}
         height={size}
