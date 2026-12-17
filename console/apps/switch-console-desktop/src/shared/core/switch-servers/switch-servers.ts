@@ -398,6 +398,8 @@ export type SignupResult = {
 
 /** Read-only summary of a remote agent (mirrors the gateway `AgentSummary`). */
 export type RemoteAgentSummary = {
+  connectionModel?: string;
+  status?: string;
   id: string;
   name: string;
   description: string;

@@ -18,6 +18,15 @@ vi.hoisted(() => {
   } as unknown as typeof window.electronAPI;
 });
 
+vi.mock('@renderer/features/locations/stores/agents-store', () => ({
+  agentsStore: { agentsOnServer: () => [{ workspaceId: 'ws', switchAgentId: 'local' }] },
+}));
+vi.mock('@renderer/features/sidebar/agent-row', () => ({
+  SidebarAgentRow: ({ label, onOpen }: { label: string; onOpen: () => void }) => (
+    <button onClick={onOpen}>{label}</button>
+  ),
+}));
+const showConnector = vi.hoisted(() => vi.fn());
 const navigate = vi.hoisted(() => vi.fn());
 const mayConnectMessagingApp = vi.hoisted(() => vi.fn((_workspaceId: string) => true));
 const listBridges = vi.hoisted(() => vi.fn());
@@ -36,7 +45,7 @@ const ROOMS = vi.hoisted(() =>
 );
 vi.mock('@renderer/lib/ipc', () => ({
   events: { on: () => () => {} },
-  rpc: { workspaces: { listBridges } },
+  rpc: { workspaces: { listBridges, listAgents: async () => [] } },
 }));
 vi.mock('@renderer/lib/stores/app-state', () => ({
   appState: { navigation: { navigate, currentViewId: 'home', viewParamsStore: {} } },
@@ -46,7 +55,7 @@ vi.mock('@renderer/features/chats/stores/chats', () => ({
   chatTitler: {},
 }));
 vi.mock('@renderer/features/switch-servers/switch-servers-store', () => ({
-  switchServersStore: { activeServerId: 's' },
+  switchServersStore: { activeServerId: 's', statusFor: () => ({ user: { id: 'viewer' } }) },
 }));
 vi.mock('@renderer/features/switch-servers/workspace-admin', () => ({
   mayConnectMessagingApp,
@@ -62,7 +71,7 @@ vi.mock('@renderer/features/managed-agents/managed-agent-list', () => ({
   ManagedAgentList: () => null,
 }));
 vi.mock('@renderer/features/managed-agents/use-managed-agents', () => ({
-  useManagedAgents: () => ({ data: [] }),
+  useManagedAgents: () => ({ data: [{ agentId: 'managed' }] }),
 }));
 vi.mock('@renderer/features/switch-buddy/buddy-pending', () => ({ useBuddyPending: () => false }));
 vi.mock('@renderer/features/switch-buddy/use-buddy-start-here', () => ({
@@ -72,7 +81,9 @@ vi.mock('@renderer/features/switch-buddy/use-buddy-start-here', () => ({
 vi.mock('@renderer/lib/hooks/useFeatureFlags', () => ({
   useFeatureFlags: () => ({ agent_chats: true }),
 }));
-vi.mock('@renderer/lib/modal/modal-provider', () => ({ useShowModal: () => vi.fn() }));
+vi.mock('@renderer/lib/modal/modal-provider', () => ({
+  useShowModal: (key: string) => (key === 'connectedAgentModal' ? showConnector : vi.fn()),
+}));
 
 import { ChatHostProvider } from '@switch-console/chat-ui/host';
 import type { ChatsStore } from '@switch-console/chat-ui/stores/chats-store';
@@ -101,8 +112,8 @@ afterEach(async () => {
   document.documentElement.classList.remove('emdark');
 });
 
-async function mountRoomsTab(): Promise<HTMLElement> {
-  localStorage.setItem('sidebar.mainTab', 'rooms');
+async function mountRoomsTab(tab = 'rooms'): Promise<HTMLElement> {
+  localStorage.setItem('sidebar.mainTab', tab);
   document.documentElement.classList.add('emdark');
   container = document.createElement('div');
   container.className = 'inline-block w-[260px] bg-background p-2 text-foreground';
@@ -239,4 +250,48 @@ it('shows a member no banner when the workspace’s apps could not be read', asy
   const el = await mountRoomsTab();
   await bridgesSettled('error');
   expect(roomsButtons(el)[0]).toBe('New Room');
+});
+
+it('counts owned online connectors once and opens the matching workspace identity', async () => {
+  const el = await mountRoomsTab('agents');
+  const agent = {
+    id: 'live',
+    name: 'field-bot',
+    displayName: 'Field',
+    ownerId: 'viewer',
+    connectionModel: 'always_on',
+    status: 'online',
+  };
+  await vi.waitFor(() =>
+    expect(queryClient.getQueryState(['workspace-agents', 'ws'])?.status).toBe('success')
+  );
+  await act(async () => {
+    queryClient.setQueryData(
+      ['workspace-agents', 'ws'],
+      [
+        agent,
+        { ...agent, id: 'local' },
+        { ...agent, id: 'managed' },
+        { ...agent, id: 'off', status: 'offline' },
+        { ...agent, id: 'other', ownerId: 'another' },
+        { ...agent, id: 'legacy', connectionModel: 'auto_session' },
+      ]
+    );
+  });
+  await vi.waitFor(() =>
+    expect(el.querySelector('section span.tabular-nums')?.textContent).toBe('2')
+  );
+  const buttons = [...el.querySelectorAll('button')].filter((b) => b.textContent === 'Field');
+  expect(buttons).toHaveLength(1);
+  buttons[0].click();
+  expect(showConnector).toHaveBeenCalledWith({
+    agent,
+    label: 'Field',
+    workspaceId: 'ws',
+    serverId: 's',
+  });
+  await act(async () => {
+    queryClient.setQueryData(['workspace-agents', 'ws'], [{ ...agent, status: 'offline' }]);
+  });
+  await vi.waitFor(() => expect(el.textContent).not.toContain('Field'));
 });

@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@renderer/lib/ipc', () => ({
   events: { on: () => () => {} },
   rpc: {
+    workspaces: { listAgents: async () => [] },
     embeddedController: { precheckProviders: () => {}, precheckedProviders: async () => null },
   },
 }));
@@ -50,7 +51,10 @@ vi.mock('@renderer/features/sidebar/sidebar-tree-data', () => ({
   refreshSidebarRoomState: () => {},
 }));
 vi.mock('@renderer/features/switch-servers/switch-servers-store', () => ({
-  switchServersStore: { servers: [], statusFor: () => ({ user: { name: 'Viewer' } }) },
+  switchServersStore: {
+    servers: [],
+    statusFor: () => ({ user: { id: 'viewer', name: 'Viewer' } }),
+  },
 }));
 vi.mock('@renderer/lib/layout/navigation-provider', () => ({
   useNavigate: () => ({ navigate: state.navigate }),
@@ -58,12 +62,12 @@ vi.mock('@renderer/lib/layout/navigation-provider', () => ({
 }));
 vi.mock('@renderer/lib/modal/modal-provider', () => ({ useShowModal: () => vi.fn() }));
 
-function view() {
-  return createElement(
-    QueryClientProvider,
-    { client: new QueryClient() },
-    createElement(serverAgentsView.MainPanel)
-  );
+vi.mock('@renderer/features/workspaces/workspaces-store', () => ({
+  workspacesStore: { idOnServerInScope: () => 'w' },
+}));
+
+function view(client = new QueryClient()) {
+  return createElement(QueryClientProvider, { client }, createElement(serverAgentsView.MainPanel));
 }
 
 function render() {
@@ -154,4 +158,30 @@ describe('buddy setup on Your Agents', () => {
     state.agents = [];
     expect(render()).not.toContain('Set up switch-buddy');
   });
+});
+
+it('shows a connected agent card by its display name on Your Agents', () => {
+  state.offered = false;
+  state.agents = [];
+  const client = new QueryClient();
+  const relay = {
+    id: 'live',
+    ownerId: 'viewer',
+    name: 'field-bot',
+    displayName: 'Field',
+    connectorType: 'External bridge',
+    connectionModel: 'always_on',
+    status: 'online',
+    iconUrl: null,
+  };
+  client.setQueryData(
+    ['workspace-agents', 'w'],
+    [relay, { ...relay, id: 'away', displayName: 'Away', status: 'offline' }]
+  );
+  const html = renderToStaticMarkup(view(client));
+  expect(html).toContain('Open Field');
+  expect(html).toContain('External bridge');
+  expect(html).not.toContain('Open Away');
+  expect(html).toContain('Filter agents by name');
+  client.clear();
 });

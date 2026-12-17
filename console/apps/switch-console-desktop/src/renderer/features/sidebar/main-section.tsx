@@ -21,6 +21,7 @@ import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 import { chatsStore } from '@renderer/features/chats/stores/chats';
 import { ManagedAgentList } from '@renderer/features/managed-agents/managed-agent-list';
+import { useConnectedAgents } from '@renderer/features/managed-agents/use-connected-agents';
 import { useManagedAgents } from '@renderer/features/managed-agents/use-managed-agents';
 import { BuddyAvatar } from '@renderer/features/switch-buddy/buddy-avatar';
 import { useBuddyPending } from '@renderer/features/switch-buddy/buddy-pending';
@@ -41,6 +42,7 @@ import { useShowModal } from '@renderer/lib/modal/modal-provider';
 import { appState } from '@renderer/lib/stores/app-state';
 import { BUILD_FEATURE_FLAGS } from '@shared/core/feature-flags/feature-flags';
 import type { RemoteRoomSummary } from '@shared/core/switch-servers/switch-servers';
+import { SidebarAgentRow } from './agent-row';
 import { isRoomViewActive, openRoomView } from './sidebar-room-grouping';
 
 type MainTab = 'agents' | 'rooms';
@@ -68,6 +70,8 @@ function storedTab(): MainTab {
 export const SidebarMainSection = observer(function SidebarMainSection() {
   const [tab, setTab] = useState<MainTab>(storedTab);
   const agents = useManagedAgents(switchServersStore.activeServerId);
+  const connected = useConnectedAgents(switchServersStore.activeServerId, agents.data);
+  const showConnected = useShowModal('connectedAgentModal');
   const flags = useFeatureFlags(switchServersStore.activeServerId);
   const buddyPending = useBuddyPending(switchServersStore.activeServerId);
   const rooms = inAppRooms(useYourRoomsInActiveScope());
@@ -75,7 +79,12 @@ export const SidebarMainSection = observer(function SidebarMainSection() {
   const roomsUnread = rooms.some((room) => chatsStore.unread(room.id) > 0);
   // No count until the agents are read: a 0 that turns into the real number
   // a moment later reads as the list changing.
-  const count = tab === 'agents' ? (agents.data?.length ?? null) : rooms.length;
+  const count =
+    tab === 'agents'
+      ? agents.data
+        ? agents.data.length + connected.length
+        : connected.length || null
+      : rooms.length;
 
   return (
     <section aria-label={tab === 'agents' ? 'Agents' : 'Rooms'} className="flex flex-col">
@@ -106,10 +115,33 @@ export const SidebarMainSection = observer(function SidebarMainSection() {
           {buddyPending && switchServersStore.activeServerId !== null && (
             <PendingBuddyRow serverId={switchServersStore.activeServerId} />
           )}
+          {connected.map((entry) => (
+            <SidebarAgentRow
+              key={entry.agent.id}
+              agentId={entry.agent.id}
+              membershipId={null}
+              label={entry.label}
+              serverId={entry.serverId}
+              iconUrl={entry.agent.iconUrl}
+              providerId={null}
+              showProviderMark={false}
+              depth={0}
+              isActive={false}
+              onOpen={() => showConnected(entry)}
+              presence={{ tone: 'running', label: 'Connected' }}
+              dimmed={false}
+              marks={null}
+              actions={null}
+              status={null}
+              title={entry.agent.connectorType}
+            />
+          ))}
           <ManagedAgentList />
-          {agents.data?.length === 0 && !BUILD_FEATURE_FLAGS.onboarding && (
-            <p className="px-[9px] py-2 text-xs text-foreground-muted">No agents yet.</p>
-          )}
+          {connected.length === 0 &&
+            agents.data?.length === 0 &&
+            !BUILD_FEATURE_FLAGS.onboarding && (
+              <p className="px-[9px] py-2 text-xs text-foreground-muted">No agents yet.</p>
+            )}
           {!flags.agent_chats && <ChatsTeaser />}
         </>
       ) : (

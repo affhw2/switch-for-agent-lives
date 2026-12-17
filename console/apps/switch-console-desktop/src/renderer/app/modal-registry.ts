@@ -23,6 +23,7 @@ import { AddMachineModal } from '@renderer/features/machines/add-machine-modal';
 import { DeviceConsentModal } from '@renderer/features/machines/device-consent-modal';
 import { MoveAgentModal } from '@renderer/features/machines/move-agent-modal';
 import { RenameMachineModal } from '@renderer/features/machines/rename-machine-modal';
+import { ConnectedAgentModal } from '@renderer/features/managed-agents/ConnectedAgentModal';
 import { AddHostModal } from '@renderer/features/remote-hosts/add-host-modal';
 import { RemoveAgentConfigModal } from '@renderer/features/remote-hosts/remove-agent-config-modal';
 import { CreateSessionModal } from '@renderer/features/sessions/create-session-modal/create-session-modal';
@@ -183,6 +184,7 @@ export const modalRegistry = {
     size: 'lg',
     dismissOnOutsideClick: false,
   }),
+  connectedAgentModal: createModal(ConnectedAgentModal, { size: 'sm' }),
   deleteRoomModal: createModal(DeleteRoomModal, { size: 'sm', dismissOnOutsideClick: false }),
   renameChatModal: createModal(RenameChatModal, { size: 'xs', dismissOnOutsideClick: false }),
   // oxlint-disable-next-line typescript/no-explicit-any

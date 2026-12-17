@@ -23,6 +23,7 @@ import {
   managedAgentLabel,
   managedAgentState,
 } from '@renderer/features/managed-agents/managed-agent-state';
+import { useConnectedAgents } from '@renderer/features/managed-agents/use-connected-agents';
 import { useMachineRest } from '@renderer/features/managed-agents/use-machine-rest';
 import {
   useMachineLabel,
@@ -74,6 +75,8 @@ const ServerAgentsPanel = observer(function ServerAgentsPanel() {
   }, [serverId]);
 
   const managed = useManagedAgents(serverId);
+  const connected = useConnectedAgents(serverId, managed.data);
+  const showConnected = useShowModal('connectedAgentModal');
   const buddyPending = useBuddyPending(serverId);
   const buddyName = expectedBuddyName(buddyPerson(serverId));
   const [filter, setFilter] = useState('');
@@ -83,7 +86,11 @@ const ServerAgentsPanel = observer(function ServerAgentsPanel() {
     matchesNameFilter([managedAgentLabel(agent), agent.name], filter)
   );
   const showBuddy = buddyPending && matchesNameFilter([buddyName], filter);
-  const any = buddyPending || allAgents.length > 0 || (managed.data?.length ?? 0) > 0;
+  const matches = connected.filter(({ agent, label }) =>
+    matchesNameFilter([label, agent.name], filter)
+  );
+  const any =
+    connected.length > 0 || buddyPending || allAgents.length > 0 || (managed.data?.length ?? 0) > 0;
 
   return (
     <ServerPage
@@ -101,16 +108,44 @@ const ServerAgentsPanel = observer(function ServerAgentsPanel() {
           aria-label="Filter agents by name"
         />
       )}
-      {any && !showBuddy && agents.length === 0 && managedAgents.length === 0 && (
-        <p className="mb-3 py-2 text-sm text-foreground-muted">
-          No agent here matches “{filter.trim()}”.
-        </p>
-      )}
+      {any &&
+        !showBuddy &&
+        matches.length === 0 &&
+        agents.length === 0 &&
+        managedAgents.length === 0 && (
+          <p className="mb-3 py-2 text-sm text-foreground-muted">
+            No agent here matches “{filter.trim()}”.
+          </p>
+        )}
       <AgentCardGrid>
         <AddAgentTile
           onClick={() => showAddAgentModal({ entryPoint: 'server_page', machine: null })}
         />
         {showBuddy && <PendingBuddyCard serverId={serverId} name={buddyName} />}
+        {matches.map((entry) => (
+          <AgentCard
+            key={entry.agent.id}
+            label={entry.label}
+            avatar={
+              <AgentAvatar
+                serverId={serverId}
+                agentId={entry.agent.id}
+                name={entry.label}
+                iconUrl={entry.agent.iconUrl}
+                size={66}
+              />
+            }
+            detail={entry.agent.connectorType}
+            note={null}
+            footer={
+              <div className="pointer-events-none px-3.5 pb-3 text-xs text-foreground-muted">
+                Connected
+              </div>
+            }
+            actions={null}
+            onOpen={() => showConnected(entry)}
+          />
+        ))}
         {agents.map((agent) => (
           <LocalAgentCard key={agent.id} agent={agent} serverId={serverId} />
         ))}

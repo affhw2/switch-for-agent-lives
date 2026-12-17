@@ -2177,6 +2177,8 @@ export async function registerKnownAgent(
  * superset both send it. Fields the gateway added later are optional here so an
  * older server still parses. */
 type AgentSummaryJson = {
+  connection_model?: string;
+  status?: string;
   id: string;
   name: string;
   display_name?: string | null;
@@ -2204,6 +2206,8 @@ function toRemoteAgentSummary(json: AgentSummaryJson): RemoteAgentSummary {
     connectorType: json.connector_type,
     ownerId: json.owner_id ?? null,
     ownerName: json.owner_name,
+    ...(json.connection_model && { connectionModel: json.connection_model }),
+    ...(json.status && { status: json.status }),
     knownAgentType: json.known_agent_type,
     knownAgentOptions: json.known_agent_options ?? null,
     addressingPolicy: json.addressing_policy ?? null,
